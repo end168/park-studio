@@ -13,9 +13,28 @@
   };
 
   let curPubEpId = null;
+  let showArchivedPub = false;
 
-  function pubEpisodes() {
-    return (PS.S.publishEpisodes && PS.S.publishEpisodes.length) ? PS.S.publishEpisodes : PS.S.episodes;
+  function pubEpisodes(includeArchived = false) {
+    const all = (PS.S.publishEpisodes && PS.S.publishEpisodes.length) ? PS.S.publishEpisodes : PS.S.episodes;
+    if (includeArchived) return all;
+    return all.filter(e => !(e.archived || e.publishJson?.archived));
+  }
+
+  async function archivePubEpisode(ep, action = 'done', rerender) {
+    if (!ep) return;
+    try {
+      const res = await PS.api('POST', '/api/lifecycle/archive', { kind: 'publish', id: ep.id, action });
+      if (res.lifecycle) PS.S.lifecycle = res.lifecycle;
+      await PS.syncFromBackend().catch(() => {});
+      curPubEpId = null;
+      PS.S.activePubEpId = null;
+      PS.save();
+      PS.toast(`《${(ep.title || ep.nick || '').slice(0, 18)}》已移入复盘，不再占据待办 ✓`, 'good');
+      if (rerender) rerender();
+    } catch (err) {
+      PS.toast(err.message || '归档失败', 'warn');
+    }
   }
 
   function applyPubRes(res) {
@@ -66,14 +85,17 @@
 
   // ==================== 发布 · 打包（#pub-pack · 统一标准工程目录自动识别） ====================
   PS.pages['pub-pack'] = function () {
-    const list = pubEpisodes();
+    const activeList = pubEpisodes(false);
+    const allList = pubEpisodes(true);
+    const archivedCount = Math.max(0, allList.length - activeList.length);
+    const list = showArchivedPub ? allList : activeList;
     if (PS.S.activePubEpId && list.some(e => e.id === PS.S.activePubEpId)) {
       curPubEpId = PS.S.activePubEpId;
     }
-    const ep = list.find(e => e.id === curPubEpId) || list[0];
-    curPubEpId = ep.id;
-    PS.S.activePubEpId = ep.id;
-    const pf = ep.preflight || { video: { exists: false, faststart: false, note: '未检测' }, cover_v: false, cover_h: false };
+    const ep = list.find(e => e.id === curPubEpId) || list[0] || null;
+    curPubEpId = ep ? ep.id : null;
+    PS.S.activePubEpId = ep ? ep.id : null;
+    const pf = ep?.preflight || { video: { exists: false, faststart: false, note: '未检测' }, cover_v: false, cover_h: false };
     const projState = PS.S.projects || { root: PS.S.settings.projectRoot || '~/Movies/ParkStudio', mounted: false, projects: [] };
     const readyProjs = (projState.projects || []).filter(p => p.stage === 'ready');
     const cuttingProjs = (projState.projects || []).filter(p => p.stage !== 'ready');
@@ -99,40 +121,30 @@
       </div>`;
     };
 
-    const main = PS.shell('pub-pack', [['发布工作台', '#pub-confirm'], ['打包 · 标准工程目录', '#pub-pack']], `
-      <div class="ph">
-        <div>
-          <h1>打包 · 标准工程包自动识别</h1>
-          <p>所有用户共用同一套标准目录结构（定稿自动建目录、AI 自动放进 <code class="mono">final/上传/</code>），点一下自动识别成片、3 张封面与各平台文案。</p>
+    const epCardHtml = !ep ? `
+      <div class="card stack" style="padding:26px 24px">
+        <div class="row" style="gap:8px;flex-wrap:wrap">
+          <span class="pill good">流水线清爽</span>
+          <b style="font-size:15.5px">当前没有待打包的成片</b>
         </div>
-        <div class="acts">
-          <button class="btn" id="rescanProj">${PS.icon('refresh', 'sm')}重新扫描目录</button>
-          <button class="btn primary" id="localizeCopyBtn">${PS.icon('spark', 'sm')}一键分平台适配文案（含中译英）</button>
-          <a class="btn" href="#pub-confirm">去确认 · Chrome 填表 ›</a>
+        <p class="sub m0" style="line-height:1.65">已发布的视频都已经自动归档进「复盘」。在剪辑工作台渲染完新成片后会自动进入这里，或者直接从上方「本机工程目录」一键载入。</p>
+        <div class="row" style="gap:8px;margin-top:4px;flex-wrap:wrap">
+          <a class="btn primary s" href="#cut">去剪辑工作台 ›</a>
+          <a class="btn s" href="#review">去复盘看已发视频 ›</a>
+          ${archivedCount ? `<button class="btn ghost s" id="togArchivedPack">查看已归档的 ${archivedCount} 条历史记录</button>` : ''}
         </div>
       </div>
-
+    ` : `
       <div class="card stack">
-        <div class="card-h" style="margin-bottom:2px">
-          <h3>本机工程目录 <span class="pill ${projState.mounted ? 'good' : 'wait'}" style="margin-left:6px">${projState.mounted ? `已挂载 · ${readyProjs.length} 期可发` : '目录未挂载'}</span></h3>
-          <span class="sub mono" style="font-size:12px">${PS.esc(projState.root)}</span>
-        </div>
-        ${readyProjs.length
-          ? `<div class="stack tight">${readyProjs.slice(0, 6).map(projRow).join('')}</div>`
-          : `<div class="src-notice">当前目录暂未扫到含 <code class="mono">final/上传/</code> 的可发成片（可在「系统」页修改统一工程目录）。</div>`}
-        ${cuttingProjs.length ? `<details class="sub"><summary>还有 ${cuttingProjs.length} 个剪辑中 / 草稿目录</summary>
-          <div class="stack tight" style="margin-top:8px">${cuttingProjs.slice(0, 6).map(projRow).join('')}</div>
-        </details>` : ''}
-      </div>
-
-      <div class="card stack">
-        <div class="row">
-          <b style="font-size:14.5px">当前发布清单</b>
-          <select id="pkSel" style="width:260px">${list.map(e => `<option value="${e.id}" ${e.id === ep.id ? 'selected' : ''}>EP${e.episode} · ${PS.esc(e.nick)}</option>`).join('')}</select>
+        <div class="row" style="flex-wrap:wrap;gap:8px">
+          <b style="font-size:14.5px">当前包装视频</b>
+          <select id="pkSel" style="width:260px">${list.map(e => `<option value="${e.id}" ${e.id === ep.id ? 'selected' : ''}>EP${e.episode} · ${PS.esc(e.nick)}${(e.archived || e.publishJson?.archived) ? ' (已归档)' : ''}</option>`).join('')}</select>
           <span class="grow"></span>
           <span class="pill ${pf.video?.exists ? (pf.video.faststart ? 'good' : 'wait') : ''}">${pf.video?.exists ? PS.esc(pf.video.note) : '未绑定视频'}</span>
           <span class="pill ${pf.cover_v ? 'good' : ''}">竖封面 ${pf.cover_v ? '✓' : '–'}</span>
           <span class="pill ${pf.cover_h ? 'good' : ''}">横/16:9 封面 ${pf.cover_h ? '✓' : '–'}</span>
+          ${!(ep.archived || ep.publishJson?.archived) ? '<button class="btn s" id="pkArchiveBtn" title="已发完或不再推进，从发布队列移入复盘">✓ 已发完 · 移入复盘</button>' : ''}
+          ${showArchivedPub ? '<button class="btn ghost s" id="togArchivedPack">隐藏已归档</button>' : ''}
         </div>
         <details class="sub">
           <summary>高级：手动覆盖成片路径或排期时间</summary>
@@ -258,9 +270,44 @@
           <pre class="codebox" style="margin-top:8px">${PS.esc(JSON.stringify(ep.publishJson || {}, null, 2))}</pre>
         </details>
       </div>
+    `;
+
+    const main = PS.shell('pub-pack', [['发布工作台', '#pub-confirm'], ['1. 标题 / 封面 / 文案', '#pub-pack']], `
+      ${PS.itemPipelineBar('pack', ep?.title || '')}
+      <div class="ph">
+        <div>
+          <h1>1. 标题 · 封面 · 分平台文案</h1>
+          <p>出厂包装工位：选好 6 动机标题、生成 3 比例封面、按各平台策略适配中英文文案，准备好后一步进入「一键填表发布」。</p>
+        </div>
+        <div class="acts">
+          <button class="btn" id="rescanProj">${PS.icon('refresh', 'sm')}重新扫描目录</button>
+          ${ep ? `<button class="btn primary" id="localizeCopyBtn">${PS.icon('spark', 'sm')}一键分平台适配文案（含中译英）</button>` : ''}
+          <a class="btn" href="#pub-confirm">2. 一键填表发布 ›</a>
+        </div>
+      </div>
+
+      <div class="card stack">
+        <div class="card-h" style="margin-bottom:2px">
+          <h3>本机工程目录 <span class="pill ${projState.mounted ? 'good' : 'wait'}" style="margin-left:6px">${projState.mounted ? `已挂载 · ${readyProjs.length} 期可发` : '目录未挂载'}</span></h3>
+          <span class="sub mono" style="font-size:12px">${PS.esc(projState.root)}</span>
+        </div>
+        ${readyProjs.length
+          ? `<div class="stack tight">${readyProjs.slice(0, 6).map(projRow).join('')}</div>`
+          : `<div class="src-notice">当前目录暂未扫到含 <code class="mono">final/上传/</code> 的可发成片（可在「系统」页修改统一工程目录）。</div>`}
+        ${cuttingProjs.length ? `<details class="sub"><summary>还有 ${cuttingProjs.length} 个剪辑中 / 草稿目录</summary>
+          <div class="stack tight" style="margin-top:8px">${cuttingProjs.slice(0, 6).map(projRow).join('')}</div>
+        </details>` : ''}
+      </div>
+
+      ${epCardHtml}
     `);
 
-    main.querySelector('#pkSel').onchange = e => { curPubEpId = +e.target.value; PS.pages['pub-pack'](); };
+    main.querySelector('#togArchivedPack')?.addEventListener('click', () => {
+      showArchivedPub = !showArchivedPub;
+      PS.pages['pub-pack']();
+    });
+    main.querySelector('#pkArchiveBtn')?.addEventListener('click', () => archivePubEpisode(ep, 'done', () => PS.pages['pub-pack']()));
+    if (main.querySelector('#pkSel')) main.querySelector('#pkSel').onchange = e => { curPubEpId = +e.target.value; PS.pages['pub-pack'](); };
     main.querySelector('#pickPkVideoBtn')?.addEventListener('click', async () => {
       const p = await PS.pickNativePath({ mode: 'file', exts: ['mp4', 'mov', 'mkv'] });
       if (p) main.querySelector('#pkVideo').value = p;
@@ -395,25 +442,60 @@
 
   // ==================== 发布 · 确认（#pub-confirm · 100% MIT 开源自研专用 Chrome 填表引擎） ====================
   PS.pages['pub-confirm'] = function () {
-    const list = pubEpisodes();
+    const activeList = pubEpisodes(false);
+    const allList = pubEpisodes(true);
+    const archivedCount = Math.max(0, allList.length - activeList.length);
+    const list = showArchivedPub ? allList : activeList;
     if (PS.S.activePubEpId && list.some(e => e.id === PS.S.activePubEpId)) {
       curPubEpId = PS.S.activePubEpId;
     }
-    const ep = list.find(e => e.id === curPubEpId) || list[0];
-    curPubEpId = ep.id;
-    PS.S.activePubEpId = ep.id;
+    const ep = list.find(e => e.id === curPubEpId) || list[0] || null;
+    curPubEpId = ep ? ep.id : null;
+    PS.S.activePubEpId = ep ? ep.id : null;
     const active = PS.activePlats();
 
-    const main = PS.shell('pub-confirm', [['发布工作台', '#pub-confirm'], ['确认 · 专用 Chrome 填表', '#pub-confirm']], `
+    if (!ep) {
+      const main = PS.shell('pub-confirm', [['发布工作台', '#pub-confirm'], ['2. 一键填表发布', '#pub-confirm']], `
+        ${PS.itemPipelineBar('publish', '')}
+        <div class="ph">
+          <div>
+            <h1>2. 一键填表发布</h1>
+            <p>自研开源多平台填表引擎：自动在专用 Chrome 打开创作页、填文案/传视频并截图留档；发完一键归档进复盘。</p>
+          </div>
+        </div>
+        <div class="card stack" style="padding:32px 26px">
+          <div class="row" style="gap:8px;flex-wrap:wrap">
+            <span class="pill good">全部清零</span>
+            <b style="font-size:16.5px">目前没有待发布的视频</b>
+          </div>
+          <p class="sub m0" style="line-height:1.7;max-width:640px">所有已发布的视频都已经自动归档进「复盘」看板，不再干扰你的待办列表。等你把下一条视频剪完出片，或者从工程目录载入新成片，它会自动出现在这里等待一键分发。</p>
+          <div class="row" style="gap:8px;margin-top:6px;flex-wrap:wrap">
+            <a class="btn primary" href="#cut">去剪辑工作台 ›</a>
+            <a class="btn" href="#pub-pack">从本机工程目录载入 ›</a>
+            <a class="btn" href="#review">去复盘看已发视频数据 ›</a>
+            ${archivedCount ? `<button class="btn ghost s" id="togArchivedCf">查看已归档的 ${archivedCount} 条历史记录</button>` : ''}
+          </div>
+        </div>
+      `);
+      main.querySelector('#togArchivedCf')?.addEventListener('click', () => {
+        showArchivedPub = true;
+        PS.pages['pub-confirm']();
+      });
+      return;
+    }
+
+    const main = PS.shell('pub-confirm', [['发布工作台', '#pub-confirm'], ['2. 一键填表发布', '#pub-confirm']], `
+      ${PS.itemPipelineBar('publish', ep.title)}
       <div class="ph">
         <div>
-          <h1>确认 · 自研开源多平台填表</h1>
-          <p>100% MIT 自研 CDP 引擎（零闭源插件）：自动在专用 Chrome 打开创作页、填文案/传视频并截图留档；国内四家严格停在「等你点发」，发完自动取链。</p>
+          <h1>2. 一键填表发布</h1>
+          <p>100% MIT 自研 CDP 引擎（零闭源插件）：自动在专用 Chrome 打开创作页、填文案/传视频并截图留档；国内四家严格停在「等你点发」，发完一键进复盘。</p>
         </div>
-        <div class="acts">
-          <select id="cfSel" style="width:230px">${list.map(e => `<option value="${e.id}" ${e.id === ep.id ? 'selected' : ''}>EP${e.episode} · ${PS.esc(e.nick)}</option>`).join('')}</select>
+        <div class="acts" style="flex-wrap:wrap;gap:8px">
+          <select id="cfSel" style="width:230px">${list.map(e => `<option value="${e.id}" ${e.id === ep.id ? 'selected' : ''}>EP${e.episode} · ${PS.esc(e.nick)}${(e.archived || e.publishJson?.archived) ? ' (已归档)' : ''}</option>`).join('')}</select>
           <button class="btn" id="cfLocalizeBtn">${PS.icon('spark', 'sm')}分平台适配文案（中→英）</button>
           <button class="btn primary" id="fillAll">${PS.icon('chrome', 'sm')}分批启动 Chrome 填表</button>
+          ${!(ep.archived || ep.publishJson?.archived) ? '<button class="btn good" id="cfArchiveBtn" title="本条视频已发完，移出发布待办并进入复盘">✓ 已发完 · 移入复盘</button>' : '<button class="btn ghost s" id="togArchivedCf">隐藏已归档</button>'}
         </div>
       </div>
 
@@ -465,6 +547,8 @@
     `);
 
     main.querySelector('#cfSel').onchange = e => { curPubEpId = +e.target.value; PS.pages['pub-confirm'](); };
+    main.querySelector('#cfArchiveBtn')?.addEventListener('click', () => archivePubEpisode(ep, 'done', () => PS.pages['pub-confirm']()));
+    main.querySelector('#togArchivedCf')?.addEventListener('click', () => { showArchivedPub = false; PS.pages['pub-confirm'](); });
     main.querySelector('#cfLocalizeBtn')?.addEventListener('click', async e => {
       const btn = e.currentTarget;
       const old = btn.innerHTML;

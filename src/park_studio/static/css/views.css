@@ -846,3 +846,67 @@ details.sp-panel > summary.sp-panel-h { cursor: pointer; }
   border-radius: 6px;
 }
 .mat-grid.ultra .mat-acts .btn.s { padding: 0 6px; font-size: 10.5px; }
+
+/* ========== 10. 单条内容工厂流水线进度条（Item Pipeline Bar） ========== */
+.item-pipe {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding: 8px 13px;
+  border-radius: 12px;
+  border: 1px solid var(--line-soft);
+  background: var(--surface);
+  box-shadow: var(--shadow-1);
+}
+.item-pipe-title {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--ink);
+  max-width: 360px;
+}
+.item-pipe-steps {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex-wrap: wrap;
+  margin-left: auto;
+}
+.item-pipe-step {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 9px 3px 5px;
+  border-radius: 999px;
+  font-size: 11.5px;
+  font-weight: 500;
+  color: var(--ink-3);
+  background: var(--sunk);
+  text-decoration: none !important;
+  transition: all var(--fast);
+}
+.item-pipe-step:hover { color: var(--ink); background: var(--hover); }
+.item-pipe-step i {
+  width: 17px;
+  height: 17px;
+  border-radius: 50%;
+  font-style: normal;
+  font-family: var(--mono);
+  font-size: 10px;
+  font-weight: 700;
+  display: inline-grid;
+  place-items: center;
+  background: var(--line-soft);
+  color: var(--ink-2);
+}
+.item-pipe-step.done { color: var(--ink-2); }
+.item-pipe-step.done i { background: var(--good); color: #fff; }
+.item-pipe-step.on {
+  color: var(--accent);
+  font-weight: 700;
+  background: color-mix(in srgb, var(--accent-soft) 65%, var(--surface));
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 32%, transparent);
+}
+.item-pipe-step.on i { background: var(--accent); color: var(--on-accent); }
+.item-pipe-arr { color: var(--ink-3); opacity: .45; font-size: 11px; user-select: none; }

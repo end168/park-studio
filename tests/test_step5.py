@@ -55,11 +55,11 @@ def test_v050_lifecycle_pipeline_and_overseas_collectors(tmp_path: Path, monkeyp
     config.save_config({"obsidianPath": str(tmp_path / "empty")})
     client = TestClient(app_mod.create_app(tmp_path / "data" / "studio.db"))
 
-    # 1. 全生命周期总览返回 6 阶段进度和下一步路由
+    # 1. 全生命周期总览返回 7 阶段进度（含开拍态）和下一步路由
     lc = client.get("/api/lifecycle").json()["items"]
     assert len(lc) >= 2
     for it in lc:
-        assert set(it["stages"].keys()) == {"topic", "script", "cut", "package", "publish", "review"}
+        assert set(it["stages"].keys()) == {"topic", "script", "shoot", "cut", "package", "publish", "review"}
         assert it["nextHash"].startswith("#")
         assert it["nextLabel"]
 

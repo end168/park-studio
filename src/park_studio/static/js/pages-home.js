@@ -162,8 +162,8 @@
   }
 
   // ==================== 中控（#dashboard · 极简当前推进条 + 数据大屏为主体） ====================
-  let heroIdx = 0;
-  let lcFilter = 'all';
+  // ==================== 中控（#dashboard · 极简 3 块：当前推进 + 全平台粉丝结论 + 各平台趋势） ====================
+  let lcFilter = 'active';
   let lcExpanded = false;
 
   PS.pages.dashboard = function () {
@@ -173,8 +173,6 @@
 
     const an = PS.S.analytics || {};
     const realEps = an.episodes || [];
-    const slides = realEps.slice(0, 4);
-    if (heroIdx >= slides.length) heroIdx = 0;
 
     const pStats = active.map(id => ({ id, ...PS.fanStats(id) }));
     const totFans = pStats.reduce((s, x) => s + x.total, 0);
@@ -190,15 +188,16 @@
     const fanMarksEps = realEps.map(e => ({ episode: e.index, nick: e.nick, schedule: e.published_at || '' }));
 
     const lcItemsAll = PS.S.lifecycle || [];
-    const lcInProgress = lcItemsAll.filter(x => x.currentStage !== 'review');
+    // 已发布 / 已归档的内容归入复盘，绝不干扰进行中 To Do 列表
+    const lcActive = lcItemsAll.filter(x => x.currentStage !== 'review' && !x.archived);
     const lcItems = lcExpanded
-      ? (lcFilter === 'all' ? lcItemsAll : lcItemsAll.filter(x => x.currentStage === lcFilter)).slice(0, 8)
-      : (lcInProgress.length ? lcInProgress : lcItemsAll).slice(0, 2);
+      ? (lcFilter === 'active' ? lcActive : lcActive.filter(x => x.currentStage === lcFilter)).slice(0, 8)
+      : lcActive.slice(0, 2);
     const LC_STEPS = [
-      ['topic', '1.选题'],
-      ['script', '2.写稿'],
+      ['script', '1.写稿'],
+      ['shoot', '2.开拍'],
       ['cut', '3.剪辑'],
-      ['package', '4.标题/封面'],
+      ['package', '4.打包'],
       ['publish', '5.发布'],
       ['review', '6.复盘'],
     ];
@@ -211,7 +210,7 @@
       <div class="ph">
         <div>
           <h1>中控大屏</h1>
-          <p>全盘真实数据总览（已入库 ${an.totalWorks || 0} 条真实作品 · <span title="${PS.esc(rawLastAt)}">数据更新时间：<b>${PS.esc(lastAtDisp)}</b></span>）。</p>
+          <p>已入库 ${an.totalWorks || 0} 条真实作品 · <span title="${PS.esc(rawLastAt)}">上次采数：<b>${PS.esc(lastAtDisp)}</b></span> · 已发作品统一在 <a href="#review">复盘</a> 查看。</p>
         </div>
         <div class="acts" style="flex-wrap:wrap">
           <button class="btn" id="autopilotBtn">${PS.icon('spark', 'sm')}⚡ 上来就拍 · 一键全自动</button>
@@ -224,60 +223,41 @@
 
       <section class="working-strip" aria-label="当前推进">
         <div class="working-head">
-          <span class="working-title">当前推进</span>
-          <span class="sub" style="font-size:12px">${lcInProgress.length ? `进行中 ${lcInProgress.length} 条` : `共 ${lcItemsAll.length} 条`}</span>
+          <span class="working-title">当前推进（生产流水线）</span>
+          <span class="sub" style="font-size:12px">${lcActive.length ? `进行中 ${lcActive.length} 条 · 做完自动进复盘` : '当前空闲，无积压半截子'}</span>
           <span class="grow"></span>
           <a class="sub" href="#source" style="font-size:12px">今日信源 ${newsCount} 条 ›</a>
-          ${lcItemsAll.length > 0 ? `<button type="button" class="btn ghost s" id="lcToggleBtn" style="height:24px;padding:0 8px;font-size:11.5px">${lcExpanded ? '收起 ▴' : `展开全生命周期 (${lcItemsAll.length}) ▾`}</button>` : ''}
+          ${lcActive.length > 2 ? `<button type="button" class="btn ghost s" id="lcToggleBtn" style="height:24px;padding:0 8px;font-size:11.5px">${lcExpanded ? '收起 ▴' : `展开全部 (${lcActive.length}) ▾`}</button>` : ''}
         </div>
-        ${lcExpanded ? `<div class="seg" id="lcFilterSeg" style="width:fit-content">
+        ${lcExpanded && lcActive.length ? `<div class="seg" id="lcFilterSeg" style="width:fit-content">
           ${[
-            ['all', `全部 (${lcItemsAll.length})`],
+            ['active', `全部进行中 (${lcActive.length})`],
             ['script', '写稿'],
-            ['cut', '待剪辑'],
+            ['shoot', '待开拍'],
+            ['cut', '剪辑中'],
             ['package', '待打包'],
             ['publish', '待发布'],
-            ['review', '已发复盘'],
           ].map(([k, lab]) => `<button type="button" class="${lcFilter === k ? 'on' : ''}" data-lcf="${k}">${lab}</button>`).join('')}
         </div>` : ''}
         <div class="working-list">
           ${lcItems.map((it, idx) => {
-            const pillCls = it.currentStage === 'review' ? 'good' : it.currentStage === 'publish' ? 'wait' : 'accent';
-            if (!lcExpanded) {
-              const dots = LC_STEPS.map(([sk, sl]) => {
-                const done = !!it.stages?.[sk];
-                const cur = it.currentStage === sk;
-                return `<i class="${cur ? 'cur' : done ? 'done' : ''}" title="${sl}"></i>`;
-              }).join('');
-              return `<div class="working-row">
-                <span class="pill ${pillCls}" style="font-size:11px;padding:1px 7px;flex:none">${PS.esc(it.currentLabel)}</span>
-                <b class="clip1 grow" style="font-size:13px;min-width:0">${PS.esc(it.title)}</b>
-                <span class="working-dots" aria-hidden="true">${dots}</span>
-                ${it.meta ? `<span class="sub" style="font-size:11px;white-space:nowrap">${PS.esc(it.meta)}</span>` : ''}
-                <button type="button" class="btn primary s" style="height:26px;padding:0 10px;font-size:12px;flex:none" data-lc-go="${idx}">${PS.esc(it.nextLabel)}</button>
-              </div>`;
-            }
-            return `<div class="working-row expanded">
-              <div class="min0 grow" style="min-width:200px">
-                <div class="row" style="gap:6px">
-                  <b class="clip1" style="font-size:13px">${PS.esc(it.title)}</b>
-                  <span class="pill ${pillCls}" style="font-size:11px;padding:1px 7px">${PS.esc(it.currentLabel)}</span>
-                </div>
-                <div class="row" style="gap:4px;margin-top:5px;flex-wrap:wrap">
-                  ${LC_STEPS.map(([sk, sl]) => {
-                    const done = !!it.stages?.[sk];
-                    const cur = it.currentStage === sk;
-                    return `<span class="pill ${cur ? 'accent' : done ? 'good' : ''}" style="font-size:10.5px;padding:1px 6px;opacity:${done || cur ? '1' : '.48'}">${done ? '✓ ' : ''}${sl}</span>`;
-                  }).join('<span class="sub" style="font-size:10px;opacity:.4">→</span>')}
-                </div>
-              </div>
-              <button type="button" class="btn primary s" data-lc-go="${idx}">${PS.esc(it.nextLabel)}</button>
+            const pillCls = it.currentStage === 'publish' ? 'wait' : 'accent';
+            const dots = LC_STEPS.map(([sk, sl]) => {
+              const done = !!it.stages?.[sk];
+              const cur = it.currentStage === sk;
+              return `<i class="${cur ? 'cur' : done ? 'done' : ''}" title="${sl}"></i>`;
+            }).join('');
+            return `<div class="working-row">
+              <span class="pill ${pillCls}" style="font-size:11px;padding:1px 7px;flex:none">${PS.esc(it.currentLabel)}</span>
+              <b class="clip1 grow" style="font-size:13px;min-width:0">${PS.esc(it.title)}</b>
+              <span class="working-dots" aria-hidden="true">${dots}</span>
+              ${it.meta ? `<span class="sub" style="font-size:11px;white-space:nowrap">${PS.esc(it.meta)}</span>` : ''}
+              <button type="button" class="btn primary s" style="height:26px;padding:0 10px;font-size:12px;flex:none" data-lc-go="${idx}">${PS.esc(it.nextLabel)}</button>
+              <button type="button" class="btn ghost s" style="height:26px;padding:0 7px;font-size:11.5px;flex:none" data-lc-arch="${idx}" title="已发完或不再推进？点此移出当前推进">✓ 移出</button>
             </div>`;
-          }).join('') || '<div class="sub" style="padding:4px 2px;font-size:12px">暂无进行中内容，点右上角「⚡ 上来就拍 · 一键全自动」或去「选题」新建一条。</div>'}
+          }).join('') || '<div class="row" style="padding:4px 2px;gap:8px"><span class="sub" style="font-size:12.5px">生产线很干净！选一条新灵感开写，或点右上角「⚡ 上来就拍 · 一键全自动」。</span><span class="grow"></span><a class="btn s" href="#pool">去选题与写稿 ›</a></div>'}
         </div>
       </section>
-
-      <section class="hero-ep" id="heroHost"></section>
 
       <section class="dash-top">
         <div class="card">
@@ -343,68 +323,43 @@
       </section>
     `);
 
-    function renderHero() {
-      const host = main.querySelector('#heroHost');
-      if (!slides.length) {
-        host.innerHTML = PS.previewCard({
-          badge: '示例预览 · 当前严格零假数据',
-          title: '还没有采集到你的真实已发作品',
-          desc: '接入专用 Chrome 登录各平台后，点击「立即采数」即可同步真实播放、互动、2s/5s 留存与跨平台归并。下方为接入真实数据后的效果预览图：',
-          img: '/img/previews/hub.png',
-          secondaryHtml: '<a class="btn s" href="#settings">去登录平台 ›</a>',
-          primaryBtn: `<button class="btn primary s" id="heroEmptyCollect">${PS.icon('refresh', 'sm')}立即采集各平台作品</button>`,
-        });
-        host.querySelector('#heroEmptyCollect')?.addEventListener('click', () => main.querySelector('#dashCollect')?.click());
-        return;
-      }
-      const ep = slides[heroIdx];
-      host.innerHTML = `
-        <div class="hero-cv" style="background:${ep.coverGrad}" onclick="location.hash='#review'">
-          <span class="pill" style="background:rgba(0,0,0,.35);color:#fff;width:fit-content">${PS.esc(ep.published_at || '已发布')}</span>
-          <h4>${PS.esc(ep.coverTitle).replace(/\n/g, '<br>')}</h4>
-          <span style="font-size:11px;opacity:.9">已归并 ${ep.platformCount} 个平台实测数据</span>
-        </div>
-        <div class="min0 grow stack tight">
-          <div class="row" style="flex-wrap:wrap;gap:6px">
-            <div class="seg">
-              ${slides.map((s, i) => `<button class="${i === heroIdx ? 'on' : ''}" data-hi="${i}">${PS.esc(s.nick.slice(0, 12))}</button>`).join('')}
-            </div>
-            <span class="grow"></span>
-            <a class="btn s" href="#review">查看全部 ${an.totalEpisodes} 期复盘 ›</a>
-          </div>
-          <h2 class="m0" style="font-size:18px">${PS.esc(ep.title)}</h2>
-          <div class="hero-plats">
-            ${active.map(pid => {
-              const pw = ep.platforms?.[pid];
-              if (!pw) {
-                return `<div class="hpl" style="opacity:.52">${PS.plogo(pid, 17)}<span>${PS.PLATFORMS[pid].name}</span><span class="st">未采到</span></div>`;
-              }
-              const tip = `${PS.PLATFORMS[pid].name} · ${pw.title}\n播放 ${PS.fmt(pw.views)} · 赞 ${PS.fmt(pw.likes)} · 藏 ${PS.fmt(pw.favorites)} · 评 ${PS.fmt(pw.comments)}`;
-              return `<a class="hpl on" href="${PS.esc(pw.url || '#review')}" target="_blank" rel="noopener" data-tip="${PS.esc(tip)}">${PS.plogo(pid, 17)}<span>${PS.PLATFORMS[pid].name}</span><span class="st">${PS.kfmt(pw.views)}</span></a>`;
-            }).join('')}
-          </div>
-          <div class="row" style="gap:24px;margin-top:auto;padding-top:8px;border-top:1px solid var(--line-soft)">
-            <div><div class="kpi-lab">全平台实测播放</div><div class="kpi-val" style="font-size:22px">${ep.views ? PS.fmt(ep.views) : '0'}</div></div>
-            <div><div class="kpi-lab">总互动（赞+藏+评+转）</div><div class="kpi-val" style="font-size:22px">${PS.fmt(ep.inter)}</div></div>
-            <div><div class="kpi-lab">综合互动率</div><div class="kpi-val" style="font-size:22px">${ep.views ? ep.interRate + '%' : '–'}</div></div>
-            <div><div class="kpi-lab">收藏 / 赞</div><div class="kpi-val" style="font-size:22px">${ep.likes ? PS.pct(ep.favorites, ep.likes, 0) : '–'}</div></div>
-          </div>
-        </div>`;
-      host.querySelectorAll('[data-hi]').forEach(b => b.onclick = () => { heroIdx = +b.dataset.hi; renderHero(); });
-    }
-
-    renderHero();
     PS.drawStackedFans(main.querySelector('#fansChart'), PS.S.followers, active, fanMarksEps);
     main.querySelector('#autopilotBtn').onclick = openAutopilotModal;
     main.querySelector('#quickImportBtn').onclick = openQuickImportModal;
     main.querySelector('#lcToggleBtn')?.addEventListener('click', () => { lcExpanded = !lcExpanded; PS.pages.dashboard(); });
     main.querySelectorAll('[data-lcf]').forEach(b => b.onclick = () => { lcFilter = b.dataset.lcf; PS.pages.dashboard(); });
+    main.querySelectorAll('[data-lc-arch]').forEach(b => b.onclick = async () => {
+      const it = lcItems[+b.dataset.lcArch];
+      if (!it || !it.rawId) return;
+      b.disabled = true;
+      try {
+        const res = await PS.api('POST', '/api/lifecycle/archive', { kind: it.kind, id: it.rawId, action: 'done' });
+        if (res.lifecycle) PS.S.lifecycle = res.lifecycle;
+        if (res.publishEpisodes) PS.S.publishEpisodes = res.publishEpisodes;
+        if (it.kind === 'cut' && PS.S.cutProject) {
+          PS.S.cutProject.title = '';
+          PS.S.cutProject.sourceFile = '';
+          PS.S.cutProject.lines = [];
+          PS.S.cutProject.shots = [];
+        }
+        if (it.kind === 'topic') {
+          const t = (PS.S.topics || []).find(x => x.id === it.rawId);
+          if (t) t.trash = true;
+        }
+        PS.save();
+        PS.toast(`已将「${it.title.slice(0, 16)}」移出当前推进 ✓`, 'good');
+        PS.pages.dashboard();
+      } catch (err) {
+        PS.toast(err.message || '归档失败', 'warn');
+        b.disabled = false;
+      }
+    });
     main.querySelectorAll('[data-lc-go]').forEach(b => b.onclick = async () => {
       const it = lcItems[+b.dataset.lcGo];
       if (!it) return;
       if (it.episodeId) PS.setActivePubEp(it.episodeId);
       if (it.topicId && it.nextHash.startsWith('#write')) PS.selectTopicForWrite?.(it.topicId);
-      if (it.nextHash === '#cut' && it.title && PS.S.cutProject) {
+      if (it.nextHash.startsWith('#cut') && it.title && PS.S.cutProject) {
         if (it.topicId) PS.selectTopicForWrite?.(it.topicId);
         const titleChanged = (PS.S.cutProject.title || '').trim() !== it.title.trim();
         if (PS.S.cutProject.id) {
@@ -421,7 +376,7 @@
           PS.S.cutProject.hasRealTranscript = false;
         }
         PS.save();
-        location.hash = titleChanged ? '#cut/import' : '#cut';
+        location.hash = it.nextHash;
         return;
       }
       location.hash = it.nextHash;

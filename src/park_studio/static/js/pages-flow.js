@@ -1110,36 +1110,60 @@
   // ==================== 选题 · 写：选题池（#pool） → 骨架/写稿（#write） → 审稿（#audit） ====================
   PS.pages.pool = function () {
     const alive = PS.S.topics.filter(t => !t.trash);
+    const readyToShoot = alive.filter(t => !!t.final_at);
+    const drafts = alive.filter(t => !t.final_at);
     const trashed = PS.S.topics.filter(t => t.trash);
 
-    const main = PS.shell('pool', [['选题工作台', '#source'], ['选题池', '#pool']], `
+    const main = PS.shell('pool', [['选题工作台', '#source'], ['选题与写稿', '#pool']], `
       <div class="ph">
         <div>
-          <h1>选题池</h1>
-          <p>挑好要讲的题都放这里，点进去走「骨架 → 写稿 → 审稿 → 定稿」。</p>
+          <h1>选题与写稿</h1>
+          <p>每条视频就是一个产品（Item）：在这里立项写稿、审稿定稿；定稿后一键送去「开拍与剪辑」，不让半成品乱堆积。</p>
         </div>
       </div>
 
       <div class="card">
         <form class="row" id="quickAdd">
-          <input type="text" id="qaInput" class="grow" placeholder="自己有个题？写一句题目直接加进去…">
-          <button class="btn primary" type="submit">+ 加进去</button>
+          <input type="text" id="qaInput" class="grow" placeholder="有新选题？写一句题目直接立项进入生产线…">
+          <button class="btn primary" type="submit">+ 立项开写</button>
         </form>
       </div>
 
-      <div class="stack tight">
-        ${alive.map(t => `<div class="card row" style="padding:13px 16px">
+      ${readyToShoot.length ? `<div class="stack tight">
+        <div class="row" style="padding:2px 2px">
+          <b style="font-size:13.5px">已定稿 · 待开拍（${readyToShoot.length}）</b>
+          <span class="sub" style="font-size:12px">稿子已经敲定，随时照着提词器拍完导入剪辑</span>
+        </div>
+        ${readyToShoot.map(t => `<div class="card row" style="padding:13px 16px;gap:10px">
+          <span class="pill good">已定稿</span>
           <div class="min0 grow">
             <b style="font-size:14.5px">${PS.esc(t.title)}</b>
-            <div class="sub" style="margin-top:2px">停在「${t.stage}」 · 选题分 ${t.score}/15 · ${PS.esc(t.updated)}</div>
+            <div class="sub" style="margin-top:2px">定稿于 ${PS.esc((t.final_at || t.updated || '').slice(0, 16).replace('T', ' '))}</div>
           </div>
-          <button class="btn primary s" data-open-topic="${t.id}">写骨架 / 出稿 ›</button>
-          <button class="btn ghost s" data-trash="${t.id}">${PS.icon('trash', 'sm')}</button>
+          <button class="btn s" data-open-topic="${t.id}">看稿 / 微调</button>
+          <button class="btn primary s" data-shoot-topic="${t.id}">去开拍 / 剪辑 ›</button>
+          <button class="btn ghost s" data-trash="${t.id}" title="不做了，移出生产线">${PS.icon('trash', 'sm')}</button>
         </div>`).join('')}
+      </div>` : ''}
+
+      <div class="stack tight">
+        <div class="row" style="padding:2px 2px">
+          <b style="font-size:13.5px">草稿中 · 待写 / 待审（${drafts.length}）</b>
+          <span class="sub" style="font-size:12px">点进去完成「写稿 → 三路审稿 → 定稿」</span>
+        </div>
+        ${drafts.length ? drafts.map(t => `<div class="card row" style="padding:13px 16px;gap:10px">
+          <span class="pill info">${PS.esc(t.stage || '写稿')}</span>
+          <div class="min0 grow">
+            <b style="font-size:14.5px">${PS.esc(t.title)}</b>
+            <div class="sub" style="margin-top:2px">选题分 ${t.score}/15 · ${PS.esc(t.updated)}</div>
+          </div>
+          <button class="btn primary s" data-open-topic="${t.id}">继续写稿 ›</button>
+          <button class="btn ghost s" data-trash="${t.id}" title="不做了，移出生产线">${PS.icon('trash', 'sm')}</button>
+        </div>`).join('') : '<div class="card sub" style="padding:18px;text-align:center">当前没有进行中的草稿，上方输入一句话或在「日报 · 对标」里点「+ 加入选题」即可立项。</div>'}
       </div>
 
-      ${trashed.length ? `<details class="sub"><summary>回收站（${trashed.length} 条，保留 30 天）</summary>
-        <div class="stack tight" style="margin-top:8px">${trashed.map(t => `<div class="row card" style="padding:10px 14px"><span class="grow">${PS.esc(t.title)}</span><button class="btn s" data-res="${t.id}">恢复</button></div>`).join('')}</div>
+      ${trashed.length ? `<details class="sub"><summary>已移出 / 归档（${trashed.length} 条）</summary>
+        <div class="stack tight" style="margin-top:8px">${trashed.map(t => `<div class="row card" style="padding:10px 14px"><span class="grow">${PS.esc(t.title)}</span><button class="btn s" data-res="${t.id}">恢复到草稿</button></div>`).join('')}</div>
       </details>` : ''}
     `, 'narrow');
 
@@ -1147,26 +1171,57 @@
       e.preventDefault();
       const v = main.querySelector('#qaInput').value.trim();
       if (!v) return;
+      let created = null;
       try {
-        const created = await PS.api('POST', '/api/topics', { title: v, source_ref: '手动添加' });
+        created = await PS.api('POST', '/api/topics', { title: v, source_ref: '手动添加' });
         PS.S.topics.unshift(created);
       } catch {
-        PS.S.topics.unshift({ id: Date.now(), title: v, stage: '写', score: 13, updated: '刚刚', trash: false });
+        created = { id: Date.now(), title: v, stage: '写', score: 13, updated: '刚刚', trash: false };
+        PS.S.topics.unshift(created);
       }
       PS.save();
-      PS.toast('已写入选题池（SQLite）', 'good');
-      PS.pages.pool();
+      PS.toast('已立项，直接进入写稿工位 ✓', 'good');
+      if (created?.id) {
+        PS.selectTopicForWrite(created.id);
+        location.hash = `#write/${created.id}`;
+      } else {
+        PS.pages.pool();
+      }
     };
     main.querySelectorAll('[data-open-topic]').forEach(b => b.onclick = () => {
       const id = +b.dataset.openTopic;
       PS.selectTopicForWrite(id);
       location.hash = `#write/${id}`;
     });
+    main.querySelectorAll('[data-shoot-topic]').forEach(b => b.onclick = async () => {
+      const t = PS.selectTopicForWrite(+b.dataset.shootTopic);
+      if (t && PS.S.cutProject) {
+        const titleChanged = (PS.S.cutProject.title || '').trim() !== (t.title || '').trim();
+        if (PS.S.cutProject.id) {
+          const updated = await PS.api('PATCH', `/api/cut/${PS.S.cutProject.id}`, titleChanged ? { title: t.title, reset_media: true } : { title: t.title }).catch(() => null);
+          if (updated) PS.S.cutProject = { ...PS.S.cutProject, ...updated };
+        }
+        if (titleChanged) {
+          PS.S.cutProject.title = t.title;
+          PS.S.cutProject.sourceFile = '';
+          PS.S.cutProject.lines = [];
+          PS.S.cutProject.shots = [];
+          PS.S.cutProject.outputPath = '';
+          PS.S.cutProject.videoInfo = null;
+          PS.S.cutProject.hasRealTranscript = false;
+        }
+        PS.save();
+      }
+      cutStep = 'import';
+      location.hash = '#cut/import';
+    });
     main.querySelectorAll('[data-trash]').forEach(b => b.onclick = async () => {
       const id = +b.dataset.trash;
       const h = PS.S.topics.find(x => x.id === id);
       if (h) h.trash = true;
-      PS.api('PATCH', `/api/topics/${id}`, { trash: true }).catch(() => {});
+      await PS.api('POST', '/api/lifecycle/archive', { kind: 'topic', id, action: 'drop' }).catch(() =>
+        PS.api('PATCH', `/api/topics/${id}`, { trash: true }).catch(() => {})
+      );
       PS.save(); PS.pages.pool();
     });
     main.querySelectorAll('[data-res]').forEach(b => b.onclick = async () => {
@@ -1205,7 +1260,8 @@
     const cp = PS.S.cutProject;
     const chars = (sc.body || '').replace(/\s/g, '').length;
 
-    const main = PS.shell('write', [['选题工作台', '#source'], ['选题池', '#pool'], ['骨架与写稿', '#write']], `
+    const main = PS.shell('write', [['选题工作台', '#source'], ['选题与写稿', '#pool'], ['写稿', '#write']], `
+      ${PS.itemPipelineBar('write', sc.title)}
       <div class="ph">
         <div>
           <h1>骨架与口播稿</h1>
@@ -1343,7 +1399,8 @@
     const chars = (sc.body || '').replace(/\s/g, '').length;
     const tagCls = { '新': 'tag-new', '改': 'tag-edit', '待填': 'tag-todo' };
 
-    const main = PS.shell('audit', [['选题工作台', '#source'], ['选题池', '#pool'], ['审稿 · 改写', '#audit']], `
+    const main = PS.shell('audit', [['选题工作台', '#source'], ['选题与写稿', '#pool'], ['审稿 · 改写', '#audit']], `
+      ${PS.itemPipelineBar('audit', sc.title)}
       <div class="ph">
         <div>
           <h1>改写 · 审稿单</h1>
@@ -1824,6 +1881,7 @@
     }
 
     const main = PS.shell('cut', [['剪辑工作台', '#cut'], [`EP${cp.episode} · 剪辑`, '#cut']], `
+      ${PS.itemPipelineBar('cut', cp.title)}
       <div class="ph">
         <div>
           <h1>剪辑 · ${PS.esc(cp.title || '新建剪辑工程')}</h1>

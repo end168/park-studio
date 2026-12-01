@@ -251,10 +251,35 @@
     return 'more';
   }
 
+  // 统一工厂流水线进度条（把一条内容 Item 的全生命周期直观串起来：写稿 → 审稿 → 开拍剪辑 → 标题封面 → 发布 → 复盘）
+  PS.itemPipelineBar = function (curKey, itemTitle = '') {
+    const steps = [
+      { key: 'write',   num: 1, label: '写稿',     hash: '#write' },
+      { key: 'audit',   num: 2, label: '审稿',     hash: '#audit' },
+      { key: 'cut',     num: 3, label: '开拍与剪辑', hash: '#cut' },
+      { key: 'pack',    num: 4, label: '标题 / 封面', hash: '#pub-pack' },
+      { key: 'publish', num: 5, label: '一键发布',  hash: '#pub-confirm' },
+      { key: 'review',  num: 6, label: '复盘',     hash: '#review' },
+    ];
+    const curIdx = steps.findIndex(s => s.key === curKey);
+    const titleTxt = String(itemTitle || PS.S.script?.title || PS.S.cutProject?.title || '').trim();
+    return `<nav class="item-pipe" aria-label="单条内容生产流水线">
+      ${titleTxt ? `<span class="item-pipe-title clip1" title="${PS.esc(titleTxt)}"><span class="pill" style="font-size:10.5px;padding:1px 6px;margin-right:6px">当前产品</span>${PS.esc(titleTxt)}</span>` : ''}
+      <div class="item-pipe-steps">
+        ${steps.map((s, idx) => {
+          const isCur = idx === curIdx;
+          const isDone = curIdx > idx;
+          return `<a class="item-pipe-step ${isCur ? 'on' : isDone ? 'done' : ''}" href="${s.hash}"><i>${isDone ? '✓' : s.num}</i><span>${s.label}</span></a>`;
+        }).join('<span class="item-pipe-arr">→</span>')}
+      </div>
+    </nav>`;
+  };
+
   function countAwaitingUser() {
-    const list = (PS.S.publishEpisodes && PS.S.publishEpisodes.length) ? PS.S.publishEpisodes : (PS.S.episodes || []);
+    const list = (PS.S.publishEpisodes && PS.S.publishEpisodes.length) ? PS.S.publishEpisodes : [];
     let n = 0;
     for (const ep of list) {
+      if (ep.archived || ep.publishJson?.archived) continue;
       for (const [pid, t] of Object.entries(ep.tasks || {})) {
         if (!PS.S.platformStatus?.[pid]?.disabled && t?.state === 'awaiting_user') n++;
       }
@@ -264,33 +289,27 @@
 
   function subTabsFor(ws, active) {
     const waitN = countAwaitingUser();
-    const poolN = (PS.S.topics || []).filter(t => !t.trash && ['找', '写', '审'].includes(t.stage)).length;
-    const doneN = (PS.S.topics || []).filter(t => !t.trash && t.final_at).length;
+    const activeTopicsN = (PS.S.topics || []).filter(t => !t.trash).length;
     const kbN = PS.S.kb?.folders?.length || 0;
     const clientN = (PS.S.clients || []).length;
 
     if (ws === 'hub') return [];
     if (ws === 'topic') {
       return [
-        { id: 'source',  label: '日报 · 对标', href: '#source',  on: ['source', 'feed', 'chai'].includes(active) },
-        { id: 'pool',    label: '选题池',      href: '#pool',    on: ['pool', 'write', 'audit'].includes(active), count: poolN },
-        { id: 'scripts', label: '定稿',        href: '#scripts', on: ['scripts', 'done'].includes(active), count: doneN },
+        { id: 'source', label: '日报 · 对标', href: '#source', on: ['source', 'feed', 'chai'].includes(active) },
+        { id: 'pool',   label: '选题与写稿',  href: '#pool',   on: ['pool', 'write', 'audit', 'scripts', 'done'].includes(active), count: activeTopicsN || '' },
       ];
     }
     if (ws === 'cut') {
       return [
-        { id: 'cut-todo',  label: '待剪',            href: '#cut-todo',  on: active === 'cut-todo', count: doneN || '' },
-        { id: 'cut',       label: '剪辑中 · 镜头表', href: '#cut',       on: active === 'cut',      count: PS.S.cutProject?.episode ? `EP${PS.S.cutProject.episode}` : '', hot: true },
-        { id: 'cut-done',  label: '剪好了',          href: '#cut-done',  on: active === 'cut-done' },
-        { id: 'materials', label: '视觉素材库',      href: '#materials', on: active === 'materials' },
+        { id: 'cut',       label: '剪辑工作台', href: '#cut',       on: ['cut', 'cut-todo', 'cut-done'].includes(active) },
+        { id: 'materials', label: '视觉素材库', href: '#materials', on: active === 'materials' },
       ];
     }
     if (ws === 'publish') {
       return [
-        { id: 'pub-todo',    label: '待发', href: '#pub-todo',    on: active === 'pub-todo', count: (PS.S.publishEpisodes || []).length || '' },
-        { id: 'pub-pack',    label: '打包', href: '#pub-pack',    on: active === 'pub-pack' },
-        { id: 'pub-confirm', label: '确认', href: '#pub-confirm', on: active === 'pub-confirm', count: waitN ? `${waitN} 待点发` : '', hot: !!waitN },
-        { id: 'pub-sent',    label: '已发', href: '#pub-sent',    on: active === 'pub-sent', count: PS.S.analytics?.totalEpisodes || 0 },
+        { id: 'pub-pack',    label: '1. 标题 / 封面 / 文案', href: '#pub-pack',    on: ['pub-pack', 'pub-todo'].includes(active) },
+        { id: 'pub-confirm', label: '2. 一键填表发布',       href: '#pub-confirm', on: ['pub-confirm', 'pub-sent'].includes(active), count: waitN ? `${waitN} 待点发` : '', hot: !!waitN },
       ];
     }
     if (ws === 'review') {

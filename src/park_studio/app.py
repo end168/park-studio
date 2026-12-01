@@ -34,6 +34,12 @@ class TopicUpdate(BaseModel):
     trash: bool | None = None
 
 
+class LifecycleArchiveReq(BaseModel):
+    kind: str  # publish | topic | cut
+    id: int
+    action: str = "done"  # done | drop
+
+
 class CutUpdate(BaseModel):
     title: str | None = None
     density: str | None = None
@@ -440,7 +446,10 @@ def create_app(db_file: Path | None = None) -> FastAPI:
         }
 
     def _build_lifecycle(cfg: dict[str, Any] | None = None) -> list[dict[str, Any]]:
-        """聚合选题、剪辑、发布与复盘为统一的 6 阶段内容全生命周期总览（Content Lifecycle Pipeline）。"""
+        """把每条内容（Item / Product）串成统一的工厂流水线（写稿 → 待开拍 → 剪辑 → 打包 → 发布 → 已发进复盘）。
+
+        已归档或已在 platform_works 采到真实发布记录的旧期次自动标记为 review/archived，不干扰进行中待办。
+        """
         ps = platforms.get_platform_status_map(conn)
         active_plats = [p for p in platforms.PLAT_ORDER if not ps.get(p, {}).get("disabled")]
         items: list[dict[str, Any]] = []
@@ -449,14 +458,28 @@ def create_app(db_file: Path | None = None) -> FastAPI:
         def _norm(s: str) -> str:
             return "".join(ch for ch in (s or "").lower() if ch.isalnum())[:24]
 
-        # 1. 发布期次（最接近闭环的内容排最前）
-        for ep in publisher.list_episodes(conn)[:10]:
+        # 真实已发作品标题索引（用于自动识别已经发出去、该归入复盘的期次）
+        work_norms = {
+            _norm(r["title"])
+            for r in conn.execute("SELECT title FROM platform_works WHERE views > 0 OR likes > 0").fetchall()
+            if _norm(r["title"])
+        }
+
+        def _already_live(title_s: str) -> bool:
+            nt = _norm(title_s)
+            if not nt or len(nt) < 6:
+                return False
+            return any(nt in wn or wn in nt for wn in work_norms if len(wn) >= 6)
+
+        # 1. 发布期次（最接近卖出的内容排最前；已归档或已实测发布的直接归为 review，不干扰待办）
+        for ep in publisher.list_episodes(conn)[:12]:
             t = str(ep.get("title") or ep.get("nick") or "").strip()
             if not t:
                 continue
             seen_titles.add(_norm(t))
             pj = ep.get("publishJson") or {}
             pf = ep.get("preflight") or {}
+            is_archived = bool(ep.get("archived") or pj.get("archived"))
             has_video = bool((pf.get("video") or {}).get("exists"))
             has_cover = bool(pf.get("cover_v") or pf.get("cover_h") or pj.get("cover_169_path"))
             has_localized = bool((pj.get("platforms") or {}))
@@ -465,31 +488,37 @@ def create_app(db_file: Path | None = None) -> FastAPI:
             pub_done = sum(1 for p in active_plats if (tasks.get(p) or {}).get("state") == "published")
             pub_wait = sum(1 for p in active_plats if (tasks.get(p) or {}).get("state") == "awaiting_user")
             pkg_ready = has_cover and (has_localized or has_titles)
+            live_matched = _already_live(t)
 
-            if pub_done > 0 and pub_wait == 0:
-                cur_stage, cur_label, next_label, next_hash = "review", f"已发 {pub_done}/{len(active_plats)} 平台", "看复盘 & 反推下期 ›", "#review"
+            if is_archived or (pub_done > 0 and pub_wait == 0) or live_matched:
+                cur_stage = "review"
+                cur_label = "已发 · 进复盘" if (live_matched or pub_done > 0) else "已归档"
+                next_label, next_hash = "去复盘 ›", "#review"
             elif pub_wait > 0 or (has_video and pkg_ready):
                 cur_stage = "publish"
-                cur_label = f"待点发 · {pub_wait} 家" if pub_wait else "封面文案齐备 · 待填表"
+                cur_label = f"待点发 · {pub_wait} 家" if pub_wait else "待一键填表发布"
                 next_label, next_hash = ("去确认点发 ›" if pub_wait else "去 Chrome 填表 ›"), "#pub-confirm"
             elif has_video:
-                cur_stage, cur_label, next_label, next_hash = "package", "成片就绪 · 待选标题/封面", "选 6 标题 & 出封面 ›", "#pub-pack"
+                cur_stage, cur_label, next_label, next_hash = "package", "成片就绪 · 待选标题/封面", "挑标题 & 出封面 ›", "#pub-pack"
             else:
-                cur_stage, cur_label, next_label, next_hash = "cut", "待绑定成片 / 粗剪", "去剪辑工作台 ›", "#cut"
+                cur_stage, cur_label, next_label, next_hash = "cut", "待绑定成片", "去剪辑工作台 ›", "#cut/import"
 
             items.append({
                 "id": f"ep:{ep['id']}",
                 "kind": "publish",
+                "rawId": ep["id"],
                 "episodeId": ep["id"],
                 "episode": ep["episode"],
                 "title": t,
+                "archived": bool(is_archived or live_matched),
                 "stages": {
                     "topic": True,
                     "script": True,
-                    "cut": has_video,
-                    "package": pkg_ready,
-                    "publish": pub_done > 0,
-                    "review": pub_done > 0,
+                    "shoot": has_video or is_archived or live_matched,
+                    "cut": has_video or is_archived or live_matched,
+                    "package": pkg_ready or is_archived or live_matched,
+                    "publish": pub_done > 0 or is_archived or live_matched,
+                    "review": pub_done > 0 or is_archived or live_matched,
                 },
                 "currentStage": cur_stage,
                 "currentLabel": cur_label,
@@ -498,47 +527,58 @@ def create_app(db_file: Path | None = None) -> FastAPI:
                 "meta": f"EP{ep['episode']} · {pub_done}/{len(active_plats)} 已发",
             })
 
-        # 2. 剪辑中工程（若尚未进入发布表）
+        # 2. 剪辑/待开拍工程（明确区分「稿已定·待开拍」与「剪辑中」，避免没拍就假装在剪辑）
         for r in conn.execute("SELECT * FROM cut_projects ORDER BY updated_at DESC LIMIT 3").fetchall():
             t = str(r["title"] or "").strip()
-            if not t or _norm(t) in seen_titles:
+            if not t or _norm(t) in seen_titles or _already_live(t):
                 continue
             seen_titles.add(_norm(t))
             meta = _load_cut_meta(r["id"])
+            has_src = bool(str(r["source_file"] or "").strip())
             has_out = bool(meta.get("outputPath"))
+            if has_out:
+                cur_stage, cur_label, next_label, next_hash = "package", "成片就绪 · 待打包", "挑标题 & 出封面 ›", "#pub-pack"
+            elif has_src:
+                cur_stage, cur_label, next_label, next_hash = "cut", "剪辑中", "继续剪辑 ›", "#cut"
+            else:
+                cur_stage, cur_label, next_label, next_hash = "shoot", "稿已定 · 待开拍", "提词开拍 / 导原片 ›", "#cut/import"
             items.append({
                 "id": f"cut:{r['id']}",
                 "kind": "cut",
+                "rawId": r["id"],
                 "cutId": r["id"],
                 "title": t,
-                "stages": {"topic": True, "script": True, "cut": has_out, "package": False, "publish": False, "review": False},
-                "currentStage": "package" if has_out else "cut",
-                "currentLabel": "已出片 · 待打包" if has_out else "剪辑中",
-                "nextLabel": "去选标题 & 封面 ›" if has_out else "接着剪 ›",
-                "nextHash": "#pub-pack" if has_out else "#cut",
-                "meta": f"EP{r['episode']} · {r['status']}",
+                "archived": False,
+                "stages": {"topic": True, "script": True, "shoot": has_src or has_out, "cut": has_out, "package": False, "publish": False, "review": False},
+                "currentStage": cur_stage,
+                "currentLabel": cur_label,
+                "nextLabel": next_label,
+                "nextHash": next_hash,
+                "meta": f"EP{r['episode']} · {'有原片' if has_src else '待拍'}",
             })
 
-        # 3. 选题池 / 写稿中 / 定稿待剪
+        # 3. 选题与写稿（跳过已归入复盘的旧题）
         for r in conn.execute("SELECT * FROM topics WHERE trash=0 ORDER BY updated_at DESC LIMIT 12").fetchall():
             t = str(r["title"] or "").strip()
-            if not t or _norm(t) in seen_titles:
+            if not t or _norm(t) in seen_titles or _already_live(t):
                 continue
             seen_titles.add(_norm(t))
             has_body = len(str(r["body"] or "").strip()) >= 80
             is_final = bool(r["final_at"])
             if is_final:
-                cur_stage, cur_label, next_label, next_hash = "cut", "已定稿 · 待拍/待剪", "带标题进剪辑台 ›", "#cut"
+                cur_stage, cur_label, next_label, next_hash = "shoot", "稿已定 · 待开拍", "提词开拍 / 导原片 ›", "#cut/import"
             elif has_body:
-                cur_stage, cur_label, next_label, next_hash = "script", "草稿已写 · 待审稿定稿", "去写稿 / 审稿 ›", f"#write/{r['id']}"
+                cur_stage, cur_label, next_label, next_hash = "script", "草稿中 · 待审稿定稿", "去写稿 / 审稿 ›", f"#write/{r['id']}"
             else:
-                cur_stage, cur_label, next_label, next_hash = "topic", "选题池 · 待扩写口播稿", "AI 扩写初稿 ›", f"#write/{r['id']}"
+                cur_stage, cur_label, next_label, next_hash = "topic", "选题灵感 · 待写稿", "AI 扩写初稿 ›", f"#write/{r['id']}"
             items.append({
                 "id": f"topic:{r['id']}",
                 "kind": "topic",
+                "rawId": r["id"],
                 "topicId": r["id"],
                 "title": t,
-                "stages": {"topic": True, "script": is_final, "cut": False, "package": False, "publish": False, "review": False},
+                "archived": False,
+                "stages": {"topic": True, "script": is_final, "shoot": False, "cut": False, "package": False, "publish": False, "review": False},
                 "currentStage": cur_stage,
                 "currentLabel": cur_label,
                 "nextLabel": next_label,
@@ -551,6 +591,47 @@ def create_app(db_file: Path | None = None) -> FastAPI:
     @app.get("/api/lifecycle")
     def api_lifecycle() -> dict[str, Any]:
         return {"items": _build_lifecycle(config.load_config())}
+
+    @app.post("/api/lifecycle/archive")
+    def api_lifecycle_archive(req: LifecycleArchiveReq) -> dict[str, Any]:
+        """将一条已发完或不想继续的 Item 归档出当前推进（不留在 To Do 制造混乱）。"""
+        ts = db.now_iso()
+        if req.kind == "publish":
+            row = conn.execute("SELECT id, title, publish_json FROM publish_episodes WHERE id=?", (req.id,)).fetchone()
+            if not row:
+                raise HTTPException(404, "发布期次不存在")
+            pj = json.loads(row["publish_json"] or "{}")
+            pj["archived"] = True
+            pj["archived_at"] = ts
+            pj["archived_action"] = req.action
+            conn.execute("UPDATE publish_episodes SET publish_json=?, updated_at=? WHERE id=?", (json.dumps(pj, ensure_ascii=False), ts, req.id))
+            new_state = "published" if req.action == "done" else "skipped"
+            conn.execute(
+                "UPDATE publish_tasks SET state=?, updated_at=? WHERE episode_id=? AND state IN ('awaiting_user', 'planned')",
+                (new_state, ts, req.id),
+            )
+            conn.commit()
+            db.log_event(conn, f"EP{req.id}", "生命周期", "归档发布期次", f"{row['title'][:24]} → {new_state}")
+        elif req.kind == "topic":
+            conn.execute("UPDATE topics SET trash=1, updated_at=? WHERE id=?", (ts, req.id))
+            conn.commit()
+            db.log_event(conn, "选题", "生命周期", "移出进行中", f"topic:{req.id}")
+        elif req.kind == "cut":
+            conn.execute(
+                "UPDATE cut_projects SET title='', source_file='', duration='', hook_idx_json='[]', lines_json='[]', shots_json='[]', status='idle', updated_at=? WHERE id=?",
+                (ts, req.id),
+            )
+            conn.commit()
+            _save_cut_meta(conn, req.id, {"srtPath": "", "videoInfo": None, "dropIdx": [], "hasRealTranscript": False, "outputPath": "", "publishFolder": ""})
+            db.log_event(conn, "剪辑", "生命周期", "清空当前剪辑项", f"cut:{req.id}")
+        else:
+            raise HTTPException(400, f"不支持的归档类型：{req.kind}")
+        cfg = config.load_config()
+        return {
+            "ok": True,
+            "lifecycle": _build_lifecycle(cfg),
+            "publishEpisodes": publisher.list_episodes(conn),
+        }
 
     @app.get("/api/deps")
     def api_deps() -> dict[str, Any]:

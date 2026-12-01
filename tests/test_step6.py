@@ -239,5 +239,55 @@ def test_v051_cut_reset_media_on_new_topic(tmp_path: Path, monkeypatch) -> None:
     assert body["hasRealTranscript"] is False
 
 
+def test_v051_lifecycle_archive_and_auto_review(tmp_path: Path, monkeypatch) -> None:
+    """已发视频自动进复盘、手动归档后不再占待办或红点计数。"""
+    monkeypatch.setenv("PARK_STUDIO_DATA", str(tmp_path / "data"))
+    config.save_config({"obsidianPath": str(tmp_path / "empty")})
+    db_path = tmp_path / "data" / "studio.db"
+    client = TestClient(app_mod.create_app(db_path))
+
+    # 1. 新建一个选题 + 一个发布记录（带 awaiting_user）
+    t_res = client.post("/api/topics", json={"title": "还没拍的定稿选题", "body": "口播稿正文"})
+    tid = t_res.json()["id"]
+    client.patch(f"/api/topics/{tid}", json={"finalize": True})
+
+    conn = db.connect(db_path)
+    now = db.now_iso()
+    cur = conn.execute(
+        "INSERT INTO publish_episodes (episode, nick, title, video_path, schedule, publish_json, created_at, updated_at) VALUES (99, 'ep99', '测试已发视频标题', '', '', '{}', ?, ?)",
+        (now, now),
+    )
+    pub_id = cur.lastrowid
+    conn.execute(
+        "INSERT INTO publish_tasks (episode_id, platform, state, detail, updated_at) VALUES (?, 'douyin', 'awaiting_user', '待发', ?)",
+        (pub_id, now),
+    )
+    conn.commit()
+    conn.close()
+
+    # 2. 此时 lifecycle 中：定稿选题应归在 shoot（待开拍），pub_id 归在 publish
+    lc1 = client.get("/api/lifecycle").json()
+    shoot_items = [x for x in lc1["items"] if x["currentStage"] == "shoot"]
+    pub_items = [x for x in lc1["items"] if x["kind"] == "publish" and x["rawId"] == pub_id]
+    assert any("还没拍的定稿选题" in x["title"] for x in shoot_items)
+    assert len(pub_items) == 1 and pub_items[0]["currentStage"] == "publish"
+
+    # 3. 归档该发布记录 → 不再有 awaiting_user，且归为 review（archived=True）
+    arch = client.post("/api/lifecycle/archive", json={"kind": "publish", "id": pub_id, "action": "done"})
+    assert arch.status_code == 200
+    lc2 = arch.json()["lifecycle"]
+    pub_after = [x for x in lc2 if x["kind"] == "publish" and x["rawId"] == pub_id]
+    assert len(pub_after) == 1
+    assert pub_after[0]["currentStage"] == "review"
+    assert pub_after[0]["archived"] is True
+
+    # 确认 publish_episodes 接口也标记了 archived=True 且清除了 awaiting_user
+    boot = client.get("/api/bootstrap").json()
+    ep99 = next(e for e in boot["publishEpisodes"] if e["id"] == pub_id)
+    assert ep99["archived"] is True
+    assert ep99["tasks"]["douyin"]["state"] == "published"
+
+
+
 
 

@@ -134,6 +134,7 @@ def list_episodes(conn: sqlite3.Connection) -> list[dict[str, Any]]:
                 "updatedAt": (t["updated_at"] or "")[:16].replace("T", " "),
                 "m": json.loads(t["metrics_json"] or "{}") or None,
             }
+        pj = json.loads(r["publish_json"] or "{}")
         ep = {
             "id": r["id"],
             "episode": r["episode"],
@@ -144,7 +145,8 @@ def list_episodes(conn: sqlite3.Connection) -> list[dict[str, Any]]:
             "videoPath": r["video_path"],
             "coverVPath": r["cover_v_path"],
             "coverHPath": r["cover_h_path"],
-            "publishJson": json.loads(r["publish_json"] or "{}"),
+            "publishJson": pj,
+            "archived": bool(pj.get("archived")),
             "tasks": tasks,
         }
         ep["preflight"] = preflight_episode(ep)
