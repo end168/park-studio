@@ -287,6 +287,7 @@
         <a class="btn primary s" href="#source">从今日信源挑 1 题 (${newsCount}) ›</a>
         <a class="btn s" href="#pool">新建选题开写 ›</a>
         <button type="button" class="btn s" id="focusAutopilotBtn">⚡ 上来就拍</button>
+        <button type="button" class="btn s" id="focusImportBtn">导入素材 / 贴稿</button>
       </div>
     `;
 
@@ -296,9 +297,7 @@
           <h1>中控大屏</h1>
           <p>已入库 ${an.totalWorks || 0} 条真实作品 · <span title="${PS.esc(rawLastAt)}">上次采数：<b>${PS.esc(lastAtDisp)}</b></span> · 已发作品统一在 <a href="#review">复盘</a> 查看。</p>
         </div>
-        <div class="acts" style="flex-wrap:wrap">
-          <button class="btn" id="autopilotBtn">${PS.icon('spark', 'sm')}⚡ 上来就拍 · 一键全自动</button>
-          <button class="btn" id="quickImportBtn">${PS.icon('upload', 'sm')}导入素材 / 贴稿</button>
+        <div class="acts">
           <button class="btn primary" id="dashCollect">${PS.icon('refresh', 'sm')}立即采数（粉丝+流量）</button>
         </div>
       </div>
@@ -383,9 +382,8 @@
     `);
 
     PS.drawStackedFans(main.querySelector('#fansChart'), PS.S.followers, active, fanMarksEps);
-    main.querySelector('#autopilotBtn').onclick = openAutopilotModal;
     main.querySelector('#focusAutopilotBtn')?.addEventListener('click', openAutopilotModal);
-    main.querySelector('#quickImportBtn').onclick = openQuickImportModal;
+    main.querySelector('#focusImportBtn')?.addEventListener('click', openQuickImportModal);
     main.querySelector('#focusGoBtn')?.addEventListener('click', () => goPipelineItem(focusItem));
     main.querySelector('#focusTrashBtn')?.addEventListener('click', async e => {
       e.currentTarget.disabled = true;
