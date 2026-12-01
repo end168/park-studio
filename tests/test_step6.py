@@ -288,6 +288,49 @@ def test_v051_lifecycle_archive_and_auto_review(tmp_path: Path, monkeypatch) -> 
     assert ep99["tasks"]["douyin"]["state"] == "published"
 
 
+def test_v051_pipeline_recycle_bin_restore_and_purge_clean_slate(tmp_path: Path, monkeypatch) -> None:
+    """流水线与回收站支持查看、恢复、彻底清空，且重启后绝不复活演示数据。"""
+    monkeypatch.setenv("PARK_STUDIO_DATA", str(tmp_path / "data"))
+    config.save_config({"obsidianPath": str(tmp_path / "empty")})
+    db_path = tmp_path / "data" / "studio.db"
+    client = TestClient(app_mod.create_app(db_path))
+
+    # 把默认种子全部移入回收站 / 归档
+    boot0 = client.get("/api/bootstrap").json()
+    for t in boot0["topics"]:
+        client.post("/api/lifecycle/archive", json={"kind": "topic", "id": t["id"], "action": "drop"})
+    for ep in boot0["publishEpisodes"]:
+        client.post("/api/lifecycle/archive", json={"kind": "publish", "id": ep["id"], "action": "drop"})
+    if boot0.get("cutProject"):
+        client.post("/api/lifecycle/archive", json={"kind": "cut", "id": boot0["cutProject"]["id"], "action": "drop"})
+
+    p1 = client.get("/api/pipeline").json()
+    assert p1["counts"]["active"] == 0
+    assert p1["counts"]["trash"] >= 4
+
+    # 测试单条恢复
+    first_topic = next(x for x in p1["trash"] if x["kind"] == "topic")
+    r_res = client.post("/api/lifecycle/restore", json={"kind": "topic", "id": first_topic["id"]})
+    assert r_res.status_code == 200
+    assert r_res.json()["pipeline"]["counts"]["active"] == 1
+    assert r_res.json()["pipeline"]["active"][0]["nextAction"]
+
+    # 再次移入回收站并彻底清空全部
+    client.post("/api/lifecycle/archive", json={"kind": "topic", "id": first_topic["id"], "action": "drop"})
+    purge = client.post("/api/lifecycle/purge", json={"all": True})
+    assert purge.status_code == 200
+    p2 = purge.json()["pipeline"]
+    assert p2["counts"]["active"] == 0
+    assert p2["counts"]["trash"] == 0
+
+    # 模拟 App 重启（重新 init_db），确认演示数据不会复活！
+    client2 = TestClient(app_mod.create_app(db_path))
+    p3 = client2.get("/api/pipeline").json()
+    assert p3["counts"]["active"] == 0
+    assert p3["counts"]["trash"] == 0
+
+
+
 
 
 

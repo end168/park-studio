@@ -318,7 +318,8 @@ def init_db(conn: sqlite3.Connection) -> None:
 
 def _seed_if_empty(conn: sqlite3.Connection) -> None:
     ts = now_iso()
-    if conn.execute("SELECT COUNT(*) FROM topics").fetchone()[0] == 0:
+    seeded = conn.execute("SELECT v FROM kv WHERE k='seed_v1_done'").fetchone() is not None
+    if not seeded and conn.execute("SELECT COUNT(*) FROM topics").fetchone()[0] == 0:
         seed_body = (
             "很多人问我，Park，你同时维护线上选题工作台，又搞本地 Content Studio，自己到底天天用哪一套？\n\n"
             "说实话，以前我也割裂。前半段找选题、拆爆款、写口播稿、三路审稿，我最习惯用 Topic Studio；"
@@ -355,7 +356,7 @@ def _seed_if_empty(conn: sqlite3.Connection) -> None:
             ("一期视频发 7 个平台太折磨？本地专用 Chrome 彻底闭环", "盘", 14, "对标爆款", seed_body, "[]", 0, "{}", ts, 0, ts, ts),
         )
 
-    if conn.execute("SELECT COUNT(*) FROM cut_projects").fetchone()[0] == 0:
+    if not seeded and conn.execute("SELECT COUNT(*) FROM cut_projects").fetchone()[0] == 0:
         lines = [
             {"i": 0, "ts": "00:00", "text": "很多人问我，Park，你同时维护线上选题工作台，又搞本地 Content Studio，自己到底天天用哪一套？", "shot": 1},
             {"i": 1, "ts": "00:14", "text": "我们线上自己验证过，写完稿愿意手动把链接贴回来复盘的人，几乎为零。", "shot": 2},
@@ -377,8 +378,13 @@ def _seed_if_empty(conn: sqlite3.Connection) -> None:
             ("我把 4 个内容工作台合并成 1 个开源本地中控", "EP42-原始口播.mov", "7 分 18 秒", "中",
              json.dumps([1, 4]), json.dumps(lines, ensure_ascii=False), json.dumps(shots, ensure_ascii=False), ts),
         )
+    elif conn.execute("SELECT COUNT(*) FROM cut_projects").fetchone()[0] == 0:
+        conn.execute(
+            "INSERT INTO cut_projects(topic_id, episode, title, source_file, duration, density, burn_subs, hook_idx_json, lines_json, shots_json, status, updated_at) VALUES (NULL,1,'','','','中',1,'[]','[]','[]','idle',?)",
+            (ts,),
+        )
 
-    if conn.execute("SELECT COUNT(*) FROM said").fetchone()[0] == 0:
+    if not seeded and conn.execute("SELECT COUNT(*) FROM said").fetchone()[0] == 0:
         for topic, text, src in [
             ("产品原则", "我们线上自己验证过，写完稿愿意手动把链接贴回来复盘的人，几乎为零。", "EP41 复盘语音 · 02:14"),
             ("风控边界", "国内四家平台绝不做全自动静默发布，只把视频、封面、文案、话题全部填好，最后一下人点。", "Obsidian · 多平台风控边界"),
@@ -428,7 +434,7 @@ def _seed_if_empty(conn: sqlite3.Connection) -> None:
             (pid, st, det, ts),
         )
 
-    if conn.execute("SELECT COUNT(*) FROM publish_episodes").fetchone()[0] == 0:
+    if not seeded and conn.execute("SELECT COUNT(*) FROM publish_episodes").fetchone()[0] == 0:
         ep_seeds = [
             (
                 42,
@@ -506,6 +512,7 @@ def _seed_if_empty(conn: sqlite3.Connection) -> None:
     if conn.execute("SELECT COUNT(*) FROM daemon_logs").fetchone()[0] == 0:
         conn.execute("INSERT INTO daemon_logs(ts, episode, platform, action, result) VALUES (?,?,?,?,?)",
                      ("刚刚", "系统", "本地底座", "初始化完成", "SQLite + Obsidian 只读扫描已就绪"))
+    conn.execute("INSERT OR IGNORE INTO kv(k, v) VALUES ('seed_v1_done', '1')")
 
 
 def log_event(conn: sqlite3.Connection, episode: str, platform: str, action: str, result: str) -> None:

@@ -16,7 +16,9 @@
   let showArchivedPub = false;
 
   function pubEpisodes(includeArchived = false) {
-    const all = (PS.S.publishEpisodes && PS.S.publishEpisodes.length) ? PS.S.publishEpisodes : PS.S.episodes;
+    const all = PS.backendOnline
+      ? (Array.isArray(PS.S.publishEpisodes) ? PS.S.publishEpisodes : [])
+      : ((PS.S.publishEpisodes && PS.S.publishEpisodes.length) ? PS.S.publishEpisodes : PS.S.episodes);
     if (includeArchived) return all;
     return all.filter(e => !(e.archived || e.publishJson?.archived));
   }

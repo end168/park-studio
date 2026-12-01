@@ -161,11 +161,71 @@
     });
   }
 
-  // ==================== 中控（#dashboard · 极简当前推进条 + 数据大屏为主体） ====================
-  // ==================== 中控（#dashboard · 极简 3 块：当前推进 + 全平台粉丝结论 + 各平台趋势） ====================
-  let lcFilter = 'active';
-  let lcExpanded = false;
+  // ==================== 共用：流水线单条推进跳转与归档 ====================
+  const PIPE_STAGES = [
+    ['script', '写稿'],
+    ['shoot', '开拍'],
+    ['cut', '剪辑'],
+    ['package', '打包'],
+    ['publish', '发布'],
+    ['review', '复盘'],
+  ];
 
+  function renderStageTrack(it) {
+    return `<div class="focus-stages" aria-label="阶段进度">
+      ${PIPE_STAGES.map(([sk, sl], idx) => {
+        const cur = it.currentStage === sk || (it.currentStage === 'topic' && sk === 'script');
+        const done = !!it.stages?.[sk] && !cur;
+        return `<span class="focus-st ${cur ? 'cur' : done ? 'done' : ''}"><i>${done ? '✓' : idx + 1}</i><span>${sl}</span></span>`;
+      }).join('')}
+    </div>`;
+  }
+
+  async function goPipelineItem(it) {
+    if (!it) return;
+    if (it.episodeId) PS.setActivePubEp(it.episodeId);
+    if (it.topicId && it.nextHash.startsWith('#write')) PS.selectTopicForWrite?.(it.topicId);
+    if (it.nextHash === '#audit' && it.topicId) PS.selectTopicForWrite?.(it.topicId);
+    if (it.nextHash.startsWith('#cut') && it.title && PS.S.cutProject) {
+      if (it.topicId) PS.selectTopicForWrite?.(it.topicId);
+      const titleChanged = (PS.S.cutProject.title || '').trim() !== it.title.trim();
+      if (PS.S.cutProject.id) {
+        const updated = await PS.api('PATCH', `/api/cut/${PS.S.cutProject.id}`, titleChanged ? { title: it.title, reset_media: true } : { title: it.title }).catch(() => null);
+        if (updated) PS.S.cutProject = { ...PS.S.cutProject, ...updated };
+      }
+      if (titleChanged) {
+        PS.S.cutProject.title = it.title;
+        PS.S.cutProject.sourceFile = '';
+        PS.S.cutProject.lines = [];
+        PS.S.cutProject.shots = [];
+        PS.S.cutProject.outputPath = '';
+        PS.S.cutProject.videoInfo = null;
+        PS.S.cutProject.hasRealTranscript = false;
+      }
+      PS.save();
+    }
+    location.hash = it.nextHash;
+  }
+
+  async function archivePipelineItem(it, onDone) {
+    if (!it || !it.rawId) return;
+    const res = await PS.api('POST', '/api/lifecycle/archive', { kind: it.kind, id: it.rawId, action: 'drop' });
+    if (res.lifecycle) PS.S.lifecycle = res.lifecycle;
+    if (res.pipeline) PS.S.pipeline = res.pipeline;
+    if (Array.isArray(res.topics)) PS.S.topics = res.topics;
+    if (Array.isArray(res.publishEpisodes)) PS.S.publishEpisodes = res.publishEpisodes;
+    if (it.kind === 'cut' && PS.S.cutProject) {
+      PS.S.cutProject.title = '';
+      PS.S.cutProject.sourceFile = '';
+      PS.S.cutProject.lines = [];
+      PS.S.cutProject.shots = [];
+    }
+    PS.save();
+    PS.toast(`已将「${(it.title || '').slice(0, 16)}」移入回收站 ✓`, 'good');
+    if (onDone) onDone();
+  }
+
+  // ==================== 中控 · 总览（#dashboard · Primary：异常 + 当前推进卡片 + 人话结论；Secondary：总粉曲线 + 各平台趋势） ====================
   PS.pages.dashboard = function () {
     const active = PS.activePlats();
     const iss = PS._newsletterIssue;
@@ -184,29 +244,53 @@
       { cls: 'g', tag: '粉丝', html: `当前全网实测总粉 <b>${PS.fmt(totFans)}</b>，点击右上角「<b>立即采数</b>」即可同步各平台最新粉丝与单期作品播放。` },
     ];
 
-    // 给堆叠图准备真实发布日虚线标记
     const fanMarksEps = realEps.map(e => ({ episode: e.index, nick: e.nick, schedule: e.published_at || '' }));
 
-    const lcItemsAll = PS.S.lifecycle || [];
-    // 已发布 / 已归档的内容归入复盘，绝不干扰进行中 To Do 列表
-    const lcActive = lcItemsAll.filter(x => x.currentStage !== 'review' && !x.archived);
-    const lcItems = lcExpanded
-      ? (lcFilter === 'active' ? lcActive : lcActive.filter(x => x.currentStage === lcFilter)).slice(0, 8)
-      : lcActive.slice(0, 2);
-    const LC_STEPS = [
-      ['script', '1.写稿'],
-      ['shoot', '2.开拍'],
-      ['cut', '3.剪辑'],
-      ['package', '4.打包'],
-      ['publish', '5.发布'],
-      ['review', '6.复盘'],
-    ];
+    const lcItemsAll = PS.S.pipeline?.active || (PS.S.lifecycle || []).filter(x => x.currentStage !== 'review' && !x.archived);
+    const focusItem = lcItemsAll[0] || null;
+    const extraCount = Math.max(0, lcItemsAll.length - 1);
+    const trashCount = (PS.S.pipeline?.counts?.trash)
+      ?? ((PS.S.topics || []).filter(t => t.trash).length + (PS.S.publishEpisodes || []).filter(e => e.archived || e.publishJson?.archived).length);
 
     const rawLastAt = an.lastMetricsAt || PS.S.daemon.lastMetricsAt || '未采集';
     const lastAtDisp = PS.fmtRelTime(rawLastAt);
     const alertBanner = PS.syncAlertBanner(active);
 
-    const main = PS.shell('dashboard', [['中控', '#dashboard']], `
+    const focusCardBody = focusItem ? `
+      <div class="row" style="gap:8px;flex-wrap:wrap">
+        <span class="pill ${focusItem.currentStage === 'publish' ? 'wait' : 'accent'}">${PS.esc(focusItem.currentLabel)}</span>
+        ${focusItem.meta ? `<span class="sub" style="font-size:12px">${PS.esc(focusItem.meta)}</span>` : ''}
+      </div>
+      <div style="font-size:16px;font-weight:700;line-height:1.4;color:var(--ink)">${PS.esc(focusItem.title)}</div>
+      ${renderStageTrack(focusItem)}
+      <div class="focus-next-box">
+        <b>下一步要做什么：</b>${PS.esc(focusItem.nextAction || '点击下方按钮进入下一道工序，直到发出进入复盘。')}
+      </div>
+      <div class="row" style="gap:8px;flex-wrap:wrap;margin-top:auto;padding-top:2px">
+        <button type="button" class="btn primary s" id="focusGoBtn">${PS.esc(focusItem.nextLabel)}</button>
+        <button type="button" class="btn ghost s" id="focusTrashBtn" title="不想继续了？移入回收站">移入回收站</button>
+        <span class="grow"></span>
+        ${extraCount ? `<a class="sub" href="#pipeline" style="font-size:12px">还有 ${extraCount} 条排队 · 管理 ›</a>` : ''}
+      </div>
+    ` : `
+      <div class="row" style="gap:8px;flex-wrap:wrap">
+        <span class="pill good">流水线已清空 · 0 条在制</span>
+        ${trashCount
+          ? `<a class="pill" href="#pipeline" style="text-decoration:none;font-size:11px">回收站有 ${trashCount} 条 · 去清空 ›</a>`
+          : '<span class="pill" style="font-size:11px">✓ 回收站已清空 (Clean Slate)</span>'}
+      </div>
+      <div style="font-size:15.5px;font-weight:700;color:var(--ink)">准备开始下一条视频</div>
+      <div class="focus-next-box">
+        一次只推进 <b>1 条</b> 内容，从写稿 → 开拍 → 剪辑 → 打包 → 发布一路打穿，发完自动进复盘，绝不堆半成品。
+      </div>
+      <div class="row" style="gap:8px;flex-wrap:wrap;margin-top:auto;padding-top:2px">
+        <a class="btn primary s" href="#source">从今日信源挑 1 题 (${newsCount}) ›</a>
+        <a class="btn s" href="#pool">新建选题开写 ›</a>
+        <button type="button" class="btn s" id="focusAutopilotBtn">⚡ 上来就拍</button>
+      </div>
+    `;
+
+    const main = PS.shell('dashboard', [['中控', '#dashboard'], ['总览', '#dashboard']], `
       <div class="ph">
         <div>
           <h1>中控大屏</h1>
@@ -221,68 +305,43 @@
 
       ${alertBanner}
 
-      <section class="working-strip" aria-label="当前推进">
-        <div class="working-head">
-          <span class="working-title">当前推进（生产流水线）</span>
-          <span class="sub" style="font-size:12px">${lcActive.length ? `进行中 ${lcActive.length} 条 · 做完自动进复盘` : '当前空闲，无积压半截子'}</span>
-          <span class="grow"></span>
-          <a class="sub" href="#source" style="font-size:12px">今日信源 ${newsCount} 条 ›</a>
-          ${lcActive.length > 2 ? `<button type="button" class="btn ghost s" id="lcToggleBtn" style="height:24px;padding:0 8px;font-size:11.5px">${lcExpanded ? '收起 ▴' : `展开全部 (${lcActive.length}) ▾`}</button>` : ''}
-        </div>
-        ${lcExpanded && lcActive.length ? `<div class="seg" id="lcFilterSeg" style="width:fit-content">
-          ${[
-            ['active', `全部进行中 (${lcActive.length})`],
-            ['script', '写稿'],
-            ['shoot', '待开拍'],
-            ['cut', '剪辑中'],
-            ['package', '待打包'],
-            ['publish', '待发布'],
-          ].map(([k, lab]) => `<button type="button" class="${lcFilter === k ? 'on' : ''}" data-lcf="${k}">${lab}</button>`).join('')}
-        </div>` : ''}
-        <div class="working-list">
-          ${lcItems.map((it, idx) => {
-            const pillCls = it.currentStage === 'publish' ? 'wait' : 'accent';
-            const dots = LC_STEPS.map(([sk, sl]) => {
-              const done = !!it.stages?.[sk];
-              const cur = it.currentStage === sk;
-              return `<i class="${cur ? 'cur' : done ? 'done' : ''}" title="${sl}"></i>`;
-            }).join('');
-            return `<div class="working-row">
-              <span class="pill ${pillCls}" style="font-size:11px;padding:1px 7px;flex:none">${PS.esc(it.currentLabel)}</span>
-              <b class="clip1 grow" style="font-size:13px;min-width:0">${PS.esc(it.title)}</b>
-              <span class="working-dots" aria-hidden="true">${dots}</span>
-              ${it.meta ? `<span class="sub" style="font-size:11px;white-space:nowrap">${PS.esc(it.meta)}</span>` : ''}
-              <button type="button" class="btn primary s" style="height:26px;padding:0 10px;font-size:12px;flex:none" data-lc-go="${idx}">${PS.esc(it.nextLabel)}</button>
-              <button type="button" class="btn ghost s" style="height:26px;padding:0 7px;font-size:11.5px;flex:none" data-lc-arch="${idx}" title="已发完或不再推进？点此移出当前推进">✓ 移出</button>
-            </div>`;
-          }).join('') || '<div class="row" style="padding:4px 2px;gap:8px"><span class="sub" style="font-size:12.5px">生产线很干净！选一条新灵感开写，或点右上角「⚡ 上来就拍 · 一键全自动」。</span><span class="grow"></span><a class="btn s" href="#pool">去选题与写稿 ›</a></div>'}
-        </div>
-      </section>
-
-      <section class="dash-top">
-        <div class="card">
-          <div class="card-h">
-            <h3>全平台总粉丝</h3>
-            <span class="sub">实测数据 · 每日按平台堆叠 · 虚线为发布日</span>
+      <section class="dash-top" aria-label="核心关注">
+        <div class="card focus-card">
+          <div class="card-h" style="margin-bottom:0">
+            <h3>当前推进（唯一在制产品）</h3>
+            <a class="sub" href="#pipeline">流水线 · 回收站${trashCount ? ` (${trashCount})` : ''} ›</a>
           </div>
-          <div class="row" style="align-items:baseline;margin-bottom:10px">
-            <div class="kpi-val xl">${PS.fmt(totFans)}</div>
-            <span class="gpill">今日<b>${PS.sgn(totToday)}</b></span>
-            <span class="gpill">7日<b>${PS.sgn(tot7)}</b></span>
-            <span class="gpill">30日<b>${PS.sgn(tot30)}</b></span>
-          </div>
-          <div class="chart-box" id="fansChart"></div>
+          ${focusCardBody}
         </div>
 
         <div class="card">
           <div class="card-h">
-            <h3>人话结论</h3>
+            <div class="row" style="gap:8px;flex-wrap:wrap">
+              <h3>人话结论</h3>
+              <span class="pill" style="font-size:11px;padding:1px 8px">全网总粉 <b>${PS.fmt(totFans)}</b></span>
+            </div>
             <a class="sub" href="#review">看复盘与作品分析 ›</a>
           </div>
           <div class="ins-list">
             ${insights.map(i => `<div class="ins-item"><em class="${i.cls}">${i.tag}</em><div>${i.html}</div></div>`).join('')}
           </div>
         </div>
+      </section>
+
+      <div class="dash-sec-label"><span>数据趋势（次要参考）</span></div>
+
+      <section class="card">
+        <div class="card-h">
+          <h3>全平台总粉丝</h3>
+          <span class="sub">实测数据 · 每日按平台堆叠 · 虚线为发布日</span>
+        </div>
+        <div class="row" style="align-items:baseline;margin-bottom:10px;flex-wrap:wrap;gap:8px">
+          <div class="kpi-val xl">${PS.fmt(totFans)}</div>
+          <span class="gpill">今日<b>${PS.sgn(totToday)}</b></span>
+          <span class="gpill">7日<b>${PS.sgn(tot7)}</b></span>
+          <span class="gpill">30日<b>${PS.sgn(tot30)}</b></span>
+        </div>
+        <div class="chart-box" id="fansChart"></div>
       </section>
 
       <section>
@@ -325,61 +384,17 @@
 
     PS.drawStackedFans(main.querySelector('#fansChart'), PS.S.followers, active, fanMarksEps);
     main.querySelector('#autopilotBtn').onclick = openAutopilotModal;
+    main.querySelector('#focusAutopilotBtn')?.addEventListener('click', openAutopilotModal);
     main.querySelector('#quickImportBtn').onclick = openQuickImportModal;
-    main.querySelector('#lcToggleBtn')?.addEventListener('click', () => { lcExpanded = !lcExpanded; PS.pages.dashboard(); });
-    main.querySelectorAll('[data-lcf]').forEach(b => b.onclick = () => { lcFilter = b.dataset.lcf; PS.pages.dashboard(); });
-    main.querySelectorAll('[data-lc-arch]').forEach(b => b.onclick = async () => {
-      const it = lcItems[+b.dataset.lcArch];
-      if (!it || !it.rawId) return;
-      b.disabled = true;
+    main.querySelector('#focusGoBtn')?.addEventListener('click', () => goPipelineItem(focusItem));
+    main.querySelector('#focusTrashBtn')?.addEventListener('click', async e => {
+      e.currentTarget.disabled = true;
       try {
-        const res = await PS.api('POST', '/api/lifecycle/archive', { kind: it.kind, id: it.rawId, action: 'done' });
-        if (res.lifecycle) PS.S.lifecycle = res.lifecycle;
-        if (res.publishEpisodes) PS.S.publishEpisodes = res.publishEpisodes;
-        if (it.kind === 'cut' && PS.S.cutProject) {
-          PS.S.cutProject.title = '';
-          PS.S.cutProject.sourceFile = '';
-          PS.S.cutProject.lines = [];
-          PS.S.cutProject.shots = [];
-        }
-        if (it.kind === 'topic') {
-          const t = (PS.S.topics || []).find(x => x.id === it.rawId);
-          if (t) t.trash = true;
-        }
-        PS.save();
-        PS.toast(`已将「${it.title.slice(0, 16)}」移出当前推进 ✓`, 'good');
-        PS.pages.dashboard();
+        await archivePipelineItem(focusItem, () => PS.pages.dashboard());
       } catch (err) {
-        PS.toast(err.message || '归档失败', 'warn');
-        b.disabled = false;
+        PS.toast(err.message || '移入回收站失败', 'warn');
+        e.currentTarget.disabled = false;
       }
-    });
-    main.querySelectorAll('[data-lc-go]').forEach(b => b.onclick = async () => {
-      const it = lcItems[+b.dataset.lcGo];
-      if (!it) return;
-      if (it.episodeId) PS.setActivePubEp(it.episodeId);
-      if (it.topicId && it.nextHash.startsWith('#write')) PS.selectTopicForWrite?.(it.topicId);
-      if (it.nextHash.startsWith('#cut') && it.title && PS.S.cutProject) {
-        if (it.topicId) PS.selectTopicForWrite?.(it.topicId);
-        const titleChanged = (PS.S.cutProject.title || '').trim() !== it.title.trim();
-        if (PS.S.cutProject.id) {
-          const updated = await PS.api('PATCH', `/api/cut/${PS.S.cutProject.id}`, titleChanged ? { title: it.title, reset_media: true } : { title: it.title }).catch(() => null);
-          if (updated) PS.S.cutProject = { ...PS.S.cutProject, ...updated };
-        }
-        if (titleChanged) {
-          PS.S.cutProject.title = it.title;
-          PS.S.cutProject.sourceFile = '';
-          PS.S.cutProject.lines = [];
-          PS.S.cutProject.shots = [];
-          PS.S.cutProject.outputPath = '';
-          PS.S.cutProject.videoInfo = null;
-          PS.S.cutProject.hasRealTranscript = false;
-        }
-        PS.save();
-        location.hash = it.nextHash;
-        return;
-      }
-      location.hash = it.nextHash;
     });
     main.querySelector('#dashCollect').onclick = async e => {
       const btn = e.currentTarget;
@@ -421,5 +436,164 @@
         btn.innerHTML = old;
       }
     };
+  };
+
+  // ==================== 中控 · 流水线与回收站（#pipeline · 一眼看全当前进度 + 彻底清理测试记录） ====================
+  PS.pages.pipeline = async function () {
+    let pipe = PS.S.pipeline;
+    try {
+      pipe = await PS.api('GET', '/api/pipeline');
+      PS.S.pipeline = pipe;
+      PS.save();
+    } catch (e) {}
+    pipe = pipe || { active: [], trash: [], counts: { active: 0, trash: 0 } };
+    const activeItems = pipe.active || [];
+    const trashItems = pipe.trash || [];
+
+    const main = PS.shell('pipeline', [['中控', '#dashboard'], ['流水线 · 回收站', '#pipeline']], `
+      <div class="ph">
+        <div>
+          <h1>流水线 · 回收站</h1>
+          <p>一页看清工厂里正在推进的内容处于哪一道工序、下一步要做什么；同时集中管理回收站里的测试/废弃记录，随时彻底清空。</p>
+        </div>
+        <div class="acts" style="flex-wrap:wrap">
+          <a class="btn" href="#source">从信源挑一题 ›</a>
+          <a class="btn primary" href="#pool">+ 新建选题开写</a>
+        </div>
+      </div>
+
+      <section class="stack">
+        <div class="row" style="gap:8px;flex-wrap:wrap">
+          <h2 class="m0" style="font-size:16px">① 当前流水线（进行中 ${activeItems.length} 条）</h2>
+          ${activeItems.length > 1 ? '<span class="pill wait">建议同时只保留 1 条在制，其余可先移入回收站保持专注</span>' : ''}
+        </div>
+
+        ${activeItems.length ? activeItems.map((it, idx) => `
+          <div class="card focus-card">
+            <div class="row" style="gap:8px;flex-wrap:wrap">
+              ${idx === 0 ? '<span class="pill accent">★ 当前主推</span>' : `<span class="pill">排队 #${idx + 1}</span>`}
+              <span class="pill ${it.currentStage === 'publish' ? 'wait' : 'info'}">${PS.esc(it.currentLabel)}</span>
+              ${it.meta ? `<span class="sub" style="font-size:12px">${PS.esc(it.meta)}</span>` : ''}
+              <span class="grow"></span>
+              <button type="button" class="btn ghost s" data-pipe-trash="${idx}">移入回收站</button>
+            </div>
+            <div style="font-size:16.5px;font-weight:700;line-height:1.4">${PS.esc(it.title)}</div>
+            ${renderStageTrack(it)}
+            <div class="focus-next-box">
+              <b>下一步要做什么才能发出去：</b>${PS.esc(it.nextAction || '继续进入下一道工序。')}
+            </div>
+            <div class="row" style="gap:8px;flex-wrap:wrap">
+              <button type="button" class="btn primary s" data-pipe-go="${idx}">${PS.esc(it.nextLabel)}</button>
+            </div>
+          </div>
+        `).join('') : `
+          <div class="card stack" style="padding:26px 24px">
+            <div class="row" style="gap:8px;flex-wrap:wrap">
+              <span class="pill good">✓ 0 条进行中</span>
+              <b style="font-size:15.5px">当前流水线完全清空（Clean Slate）</b>
+            </div>
+            <p class="sub m0" style="line-height:1.65">现在没有任何半成品悬在中间。你可以安心挑一条新选题，从写稿一路推进到发布；已发作品的实测播放与涨粉都会保留在「复盘」。</p>
+            <div class="row" style="gap:8px;margin-top:4px;flex-wrap:wrap">
+              <a class="btn primary s" href="#source">去日报 / 对标挑一题 ›</a>
+              <a class="btn s" href="#pool">手动新建一条选题 ›</a>
+              <a class="btn s" href="#review">去复盘看已发作品 ›</a>
+            </div>
+          </div>
+        `}
+      </section>
+
+      <section class="card stack" style="margin-top:6px">
+        <div class="row" style="gap:10px;flex-wrap:wrap">
+          <div>
+            <h2 class="m0" style="font-size:16px">② 回收站 / 已归档（${trashItems.length} 条）</h2>
+            <p class="sub m0" style="font-size:12px;margin-top:3px">所有被移出的测试选题、废弃草稿与已归档发布单都集中在这里。彻底删除只清理测试/历史流程单，绝不影响「复盘」里的真实已发作品和涨粉数据。</p>
+          </div>
+          <span class="grow"></span>
+          ${trashItems.length ? '<button type="button" class="btn warn s" id="emptyTrashBtn">清空回收站（彻底删除全部）</button>' : '<span class="pill good">✓ 回收站已清空</span>'}
+        </div>
+
+        ${trashItems.length ? `<div class="stack tight">
+          ${trashItems.map((t, idx) => `<div class="trash-row">
+            <span class="pill" style="font-size:11px;padding:1px 7px;flex:none">${PS.esc(t.kindLabel)}</span>
+            <div class="min0 grow">
+              <b class="clip1" style="display:block;font-size:13.5px">${PS.esc(t.title)}</b>
+              <div class="sub" style="font-size:11.5px">${PS.esc(t.reason)}${t.updatedAt ? ` · ${PS.esc(t.updatedAt)}` : ''}</div>
+            </div>
+            <button type="button" class="btn s" data-trash-restore="${idx}">恢复到流水线</button>
+            <button type="button" class="btn ghost s" data-trash-purge="${idx}" style="color:var(--warn)">彻底删除</button>
+          </div>`).join('')}
+        </div>` : '<div class="sub" style="padding:10px 2px;font-size:13px">回收站里干干净净，没有任何测试残留。</div>'}
+      </section>
+    `, 'mid');
+
+    const applyPipeRes = res => {
+      if (res.lifecycle) PS.S.lifecycle = res.lifecycle;
+      if (res.pipeline) PS.S.pipeline = res.pipeline;
+      if (Array.isArray(res.topics)) PS.S.topics = res.topics;
+      if (Array.isArray(res.publishEpisodes)) PS.S.publishEpisodes = res.publishEpisodes;
+      PS.save();
+    };
+
+    main.querySelectorAll('[data-pipe-go]').forEach(b => b.onclick = () => goPipelineItem(activeItems[+b.dataset.pipeGo]));
+    main.querySelectorAll('[data-pipe-trash]').forEach(b => b.onclick = async () => {
+      b.disabled = true;
+      try {
+        await archivePipelineItem(activeItems[+b.dataset.pipeTrash], () => PS.pages.pipeline());
+      } catch (err) {
+        PS.toast(err.message || '移入回收站失败', 'warn');
+        b.disabled = false;
+      }
+    });
+    main.querySelectorAll('[data-trash-restore]').forEach(b => b.onclick = async () => {
+      const t = trashItems[+b.dataset.trashRestore];
+      if (!t) return;
+      b.disabled = true;
+      try {
+        const res = await PS.api('POST', '/api/lifecycle/restore', { kind: t.kind, id: t.id });
+        applyPipeRes(res);
+        PS.toast(`已恢复「${t.title.slice(0, 16)}」回流水线 ✓`, 'good');
+        PS.pages.pipeline();
+      } catch (err) {
+        PS.toast(err.message || '恢复失败', 'warn');
+        b.disabled = false;
+      }
+    });
+    main.querySelectorAll('[data-trash-purge]').forEach(b => b.onclick = async () => {
+      const t = trashItems[+b.dataset.trashPurge];
+      if (!t) return;
+      b.disabled = true;
+      try {
+        const res = await PS.api('POST', '/api/lifecycle/purge', { kind: t.kind, id: t.id });
+        applyPipeRes(res);
+        PS.toast(`已彻底删除「${t.title.slice(0, 16)}」✓`, 'good');
+        PS.pages.pipeline();
+      } catch (err) {
+        PS.toast(err.message || '删除失败', 'warn');
+        b.disabled = false;
+      }
+    });
+    main.querySelector('#emptyTrashBtn')?.addEventListener('click', () => {
+      PS.modal({
+        title: `确认清空回收站（共 ${trashItems.length} 条）？`,
+        body: `<p class="m0" style="line-height:1.65">将永久删除回收站中的 <b>${trashItems.length} 条</b>测试选题与历史发布单，让你从 0 干净开局（Clean Slate）。<br><span class="sub">提示：「复盘」里的真实已发作品播放和全平台涨粉记录完全不受影响。</span></p>`,
+        foot: `<button class="btn" data-close>取消</button><button class="btn primary" id="confirmPurgeAll">确认彻底清空</button>`,
+        onOpen(mb, close) {
+          mb.querySelector('#confirmPurgeAll').onclick = async e => {
+            e.currentTarget.disabled = true;
+            e.currentTarget.textContent = '正在清空…';
+            try {
+              const res = await PS.api('POST', '/api/lifecycle/purge', { all: true });
+              applyPipeRes(res);
+              close();
+              PS.toast('回收站已彻底清空，现在是 100% Clean Slate ✓', 'good');
+              PS.pages.pipeline();
+            } catch (err) {
+              PS.toast(err.message || '清空失败', 'warn');
+              e.currentTarget.disabled = false;
+            }
+          };
+        },
+      });
+    });
   };
 })();

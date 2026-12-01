@@ -243,7 +243,7 @@
   ];
 
   function wsOf(active) {
-    if (['dashboard', 'home'].includes(active)) return 'hub';
+    if (['dashboard', 'home', 'pipeline'].includes(active)) return 'hub';
     if (['source', 'feed', 'chai', 'pool', 'write', 'audit', 'scripts', 'done'].includes(active)) return 'topic';
     if (['cut-todo', 'cut', 'cut-done', 'materials'].includes(active)) return 'cut';
     if (['pub-todo', 'pub-pack', 'pub-confirm', 'pub-sent'].includes(active)) return 'publish';
@@ -293,7 +293,15 @@
     const kbN = PS.S.kb?.folders?.length || 0;
     const clientN = (PS.S.clients || []).length;
 
-    if (ws === 'hub') return [];
+    if (ws === 'hub') {
+      const pipeActiveN = (PS.S.pipeline?.counts?.active) ?? (PS.S.lifecycle || []).filter(x => x.currentStage !== 'review' && !x.archived).length;
+      const pipeTrashN = (PS.S.pipeline?.counts?.trash) ?? 0;
+      const badgeTxt = pipeActiveN ? `${pipeActiveN} 进行中` : (pipeTrashN ? `回收站 ${pipeTrashN}` : '');
+      return [
+        { id: 'dashboard', label: '总览',           href: '#dashboard', on: ['dashboard', 'home'].includes(active) },
+        { id: 'pipeline',  label: '流水线 · 回收站', href: '#pipeline',  on: active === 'pipeline', count: badgeTxt },
+      ];
+    }
     if (ws === 'topic') {
       return [
         { id: 'source', label: '日报 · 对标', href: '#source', on: ['source', 'feed', 'chai'].includes(active) },
@@ -712,7 +720,7 @@
       if (b.platformStatus) {
         PS.S.platformStatus = { ...PS.S.platformStatus, ...b.platformStatus };
       }
-      if (b.publishEpisodes?.length) {
+      if (Array.isArray(b.publishEpisodes)) {
         PS.S.publishEpisodes = b.publishEpisodes;
         // 同步最新 SQLite 发布任务状态到总览 episodes（按 episode 号对齐）
         for (const pe of b.publishEpisodes) {
@@ -755,24 +763,36 @@
         if (b.vault.writing?.length) PS.S.obsidianNotes = b.vault.writing;
         if (b.vault.kline?.length) PS.S.sources.klineNotes = b.vault.kline;
       }
-      if (b.topics?.length) {
+      if (Array.isArray(b.topics)) {
         PS.S.topics = b.topics;
-        const kept = PS.S.activeTopicId ? b.topics.find(t => t.id === PS.S.activeTopicId && !t.trash) : null;
-        const activeTopic = kept || b.topics.find(t => !t.trash && !t.final_at) || b.topics[0];
+        const aliveTopics = b.topics.filter(t => !t.trash);
+        const kept = PS.S.activeTopicId ? aliveTopics.find(t => t.id === PS.S.activeTopicId) : null;
+        const activeTopic = kept || aliveTopics.find(t => !t.final_at) || aliveTopics[0] || null;
         if (activeTopic) {
           PS.S.activeTopicId = activeTopic.id;
           PS.S.script.id = activeTopic.id;
           PS.S.script.title = activeTopic.title || '';
           PS.S.script.body = activeTopic.body || '';
-          PS.S.script.audit = activeTopic.audit?.revised ? activeTopic.audit : { value: '', resonate: '', pace: '', revised: '' };
+          PS.S.script.audit = (activeTopic.audit && Array.isArray(activeTopic.audit.revised))
+            ? activeTopic.audit
+            : { value: '', resonance: '', rhythm: '', revised: [] };
+        } else {
+          PS.S.activeTopicId = null;
+          PS.S.script.id = null;
+          PS.S.script.title = '';
+          PS.S.script.body = '';
+          PS.S.script.audit = { value: '', resonance: '', rhythm: '', revised: [] };
         }
       }
       if (b.cutProject) {
         PS.S.cutProject = { ...PS.S.cutProject, ...b.cutProject };
-        const curT = PS.S.topics?.find(t => t.id === PS.S.activeTopicId);
+        const curT = PS.S.topics?.find(t => t.id === PS.S.activeTopicId && !t.trash);
         if (curT) {
           PS.S.cutProject.hooks = Array.isArray(curT.hooks) ? [...curT.hooks] : [];
           PS.S.cutProject.pickedHook = curT.picked_hook || 0;
+        } else if (!b.cutProject.title) {
+          PS.S.cutProject.hooks = [];
+          PS.S.cutProject.pickedHook = 0;
         }
       }
       if (b.said) PS.S.said = b.said;
@@ -787,6 +807,7 @@
       if (b.cutEnv) PS.S.cutEnv = b.cutEnv;
       if (b.deps) PS.S.deps = b.deps;
       if (b.lifecycle) PS.S.lifecycle = b.lifecycle;
+      if (b.pipeline) PS.S.pipeline = b.pipeline;
       PS.S.needsOnboarding = !!b.needsOnboarding;
       PS.lastSyncError = '';
       PS.save();

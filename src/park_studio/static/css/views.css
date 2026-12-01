@@ -910,3 +910,82 @@ details.sp-panel > summary.sp-panel-h { cursor: pointer; }
 }
 .item-pipe-step.on i { background: var(--accent); color: var(--on-accent); }
 .item-pipe-arr { color: var(--ink-3); opacity: .45; font-size: 11px; user-select: none; }
+
+/* 中控大屏 Primary 卡片化「当前推进」 + 流水线/回收站页 */
+.focus-card {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.focus-stages {
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  gap: 6px;
+}
+@media (max-width: 680px) { .focus-stages { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+.focus-st {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  padding: 6px 4px;
+  border-radius: 9px;
+  background: var(--sunk);
+  font-size: 11.5px;
+  font-weight: 500;
+  color: var(--ink-3);
+  border: 1px solid transparent;
+}
+.focus-st i {
+  width: 16px; height: 16px; border-radius: 50%;
+  font-style: normal; font-family: var(--mono); font-size: 10px; font-weight: 700;
+  display: inline-grid; place-items: center;
+  background: var(--line-soft); color: var(--ink-2);
+}
+.focus-st.done { color: var(--ink-2); }
+.focus-st.done i { background: var(--good); color: #fff; }
+.focus-st.cur {
+  color: var(--accent);
+  font-weight: 700;
+  background: color-mix(in srgb, var(--accent-soft) 68%, var(--surface));
+  border-color: color-mix(in srgb, var(--accent) 34%, transparent);
+}
+.focus-st.cur i { background: var(--accent); color: var(--on-accent); }
+.focus-next-box {
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: var(--sunk);
+  font-size: 12.5px;
+  line-height: 1.6;
+  color: var(--ink-2);
+}
+.focus-next-box b { color: var(--ink); }
+.dash-sec-label {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-top: 6px;
+  padding-top: 4px;
+}
+.dash-sec-label span {
+  font-size: 11.5px;
+  font-weight: 700;
+  letter-spacing: .04em;
+  text-transform: uppercase;
+  color: var(--ink-3);
+}
+.dash-sec-label::after {
+  content: '';
+  flex: 1;
+  height: 1px;
+  background: var(--line-soft);
+}
+.trash-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 13px;
+  border-radius: 10px;
+  background: var(--sunk);
+  flex-wrap: wrap;
+}
