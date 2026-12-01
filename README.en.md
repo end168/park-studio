@@ -2,127 +2,147 @@
 
 # Park Studio
 
-**简体中文** → [README.md](README.md) · **English**
+[简体中文](README.md) · **English**
 
-> *"You record one 10-minute talking-head video, then burn 2 hours cutting pauses, rewriting captions, and re-uploading to a dozen dashboards."*
+> *"You record one 10-minute talking-head video, then burn 2 hours cutting pauses, designing covers, rewriting captions, and pasting into a dozen dashboards — now hand the entire production line to a local Agent that respects your creative voice."*
 
 [![Python](https://img.shields.io/badge/python-3.11+-blue.svg)](https://python.org)
 [![FastAPI](https://img.shields.io/badge/FastAPI-local-009688.svg)](https://fastapi.tiangolo.com)
+[![MCP Server](https://img.shields.io/badge/MCP-10%20Tools%20%2B%20SSE-6e40c9.svg)](#agent-first--mcp-live-canvas)
 [![macOS App](https://img.shields.io/badge/macOS-WKWebView%20DMG-111111.svg)](https://github.com/zinan92/park-studio/releases/latest)
-[![Release](https://img.shields.io/badge/release-v0.5.0-orange.svg)](https://github.com/zinan92/park-studio/releases/tag/v0.5.0)
+[![Tests](https://img.shields.io/badge/tests-42%20passed-22a06b.svg)](#testing)
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
 
-**A local-first open-source Creator OS uniting Topics → Dual-Mode Local Video Cutting → 12-Platform Opt-In CDP Draft Auto-Fill (with AI ZH→EN Localization) → Real Cross-Platform Analytics. 100% on your disk.**
+**An open-source, Agent-First local Creator OS uniting Goal & Reach KPIs → Single-Item Lifecycle SOP → Dual-Mode Local Video Cutting → 3-Ratio Covers & ZH→EN Localization → 12-Platform Opt-In CDP Draft Auto-Fill → Real Cross-Platform Reach Analytics. 100% on your disk.**
 
-[Screenshots](#screenshots) · [Why It Exists](#why-it-exists) · [Quick Start](#quick-start) · [Architecture](#architecture) · [Safety Boundaries](#safety-boundaries) · [API Reference](#api-reference) · [For AI Agents](#for-ai-agents)
+[Agent-First & MCP](#agent-first--mcp-live-canvas) · [Screenshots](#screenshots) · [Quick Start](#quick-start) · [Architecture](#architecture) · [Safety Boundaries](#safety-boundaries) · [API Reference](#api-reference) · [For AI Agents](#for-ai-agents)
 
 </div>
 
 ---
 
 <p align="center"><img src="docs/screenshots/hero.jpg" alt="Park Studio Dual-Mode Local Video Cut Workbench" width="920"></p>
-<p align="center"><sub>Park Studio Dual-Mode Cut Workbench: auto-detects local ffmpeg & mlx-whisper for 1-click rough cuts or Spec Table motion planning via an independent Cut Agent.</sub></p>
+<p align="center"><sub>Park Studio: Local FastAPI + SQLite + Standard MCP Server + SSE Live Canvas — use directly from <code>http://127.0.0.1:8792</code> in your browser or via the lightweight macOS Swift shell.</sub></p>
 
 ```text
-in   Read-only Obsidian Vault + Viral Benchmark Notes + Raw .mp4/.mov or .srt + Local AI CLI / API
-out  Final Scripts + Standard Episode Folder (final/上传/) + -16 LUFS faststart MP4 + English .srt + Localized 12-Platform Drafts + Real SQLite Analytics
+in   Read-only Obsidian Vault + Viral Benchmark Notes + Raw .mp4/.mov or .srt + Local AI CLI / External MCP Agent
+out  Single-Item SOP State + 3-Ratio Covers + 6 Motive Titles + -16 LUFS faststart MP4 + Localized 12-Platform Drafts + Real SQLite Reach Analytics
 
-fail ffmpeg / mlx-whisper missing       -> Cut Workbench health pills turn red with exact install commands
-fail Platform session expired           -> Isolated Chrome CDP aborts fill and flags re-login (never misposts)
+fail ffmpeg / mlx-whisper missing       -> Cut Workbench health pills turn red with exact local install commands
+fail Never-connected platform           -> Calmly shown as "Unconnected" (zero red alarm noise); alerts fire ONLY when a connected account drops
 fail Video upload box not found         -> Strict read-back gate marks Failed with screenshot & retry (zero fake success)
-fail No published works collected yet   -> Hub & Review show honest empty states with Sync button (zero fake numbers)
+fail No published works collected yet   -> Strict zero-fake-data empty states with 1-click Sync button
 ```
 
-Adapters: `gemini-api` · `agy (Antigravity CLI)` · `gemini` · `claude` · `codex` · `openai-compatible api (DeepSeek / OpenAI / OpenRouter / Ollama)` · `mlx-whisper` · `faster-whisper` · `chrome-cdp (:9333)`
+Adapters: `mcp (stdio · 10 tools)` · `sse (/api/events)` · `gemini-api` · `agy (Antigravity CLI)` · `gemini` · `claude` · `codex` · `openai-compatible api` · `mlx-whisper` · `faster-whisper` · `chrome-cdp (:9333)`
 
 ---
 
-## Why It Exists
+## Agent-First + MCP Live Canvas
 
-Every solo creator hits the same fragmented wall: ideas live in Obsidian and bookmarks; raw recordings need silence/retake removal, loudness normalization, and subtitles; then the finished video, thumbnails, and localized captions have to be pasted into **YouTube, X, TikTok, Instagram, Threads, LinkedIn, Meta Business Suite, Douyin, Xiaohongshu, Bilibili, WeChat Channels, and WeChat OA**.
+Most creators don't want to memorize another complex dashboard. Park Studio ships a **zero-dependency standard MCP Server** (JSON-RPC 2.0 over stdio) paired with an **SSE Live Canvas (`GET /api/events`)**:
 
-**Park Studio** folds the entire loop into one zero-build local FastAPI + SQLite app (with a 1.7 MB native Swift `WKWebView` macOS shell) and a built-in **`ZH / EN` bilingual UI switch**:
+- **Chat with your Agent, watch your dashboard update live**: Connect **Antigravity, Claude Code, Codex, or Cursor** to Park Studio. Drive your production line via conversation while your open `http://127.0.0.1:8792` browser tab live-refreshes to preview the 6 titles, 3 covers, and pre-filled drafts in real time.
+- **Explicit Human vs. Agent Boundaries (enforced in the SOP Engine & MCP instructions)**:
+  - **Human owns soul & judgment**: Topic & script writing (**Agent never ghostwrites first drafts**), filming, 3-second Hook approval, picking 1 of 6 title candidates (or writing your own), choosing motion intensity (`light / medium / heavy` only — no per-shot micromanagement), 1-sentence cover idea, and per-platform final publish approval.
+  - **Agent drives the workflow & 80% post-production**: Tracks Weekly Output KPI & 30-day Reach goal, offline transcription & retake cutting, A/B-roll planning, 3-second Hook suggestions, 6 motive title candidates, 3-ratio cover generation, per-platform `ZH → EN` copy & visual cards, isolated Chrome draft auto-fill, and post-publish reach tracking.
+- **1-command install into your Agent client**:
 
-```text
-[ Hub | Topics | Cut | Publish | Review ]
+```bash
+park-studio mcp install antigravity   # ~/.gemini/antigravity/mcp_config.json
+park-studio mcp install claude        # ~/.claude.json
+park-studio mcp install codex         # ~/.codex/config.toml
+park-studio mcp config                # print JSON / TOML snippets
 ```
 
-- **12 platforms supported, zero obligation to fill all 12**: First-run Onboarding lets you pick only the 1, 3, or 5 platforms you actually publish to. Unselected platforms stay cleanly hidden everywhere and can be toggled anytime in **System**.
-- **AI Multi-Platform Localization (ZH → EN + Platform Voice)**: One click rewrites your draft title, caption, and hashtags into idiomatic English for global platforms (YouTube SEO, punchy X/Threads hooks, builder-voice LinkedIn, short TikTok/IG captions) and tailored Chinese for domestic platforms, plus 1-click English `.srt` subtitle export in the Cut Workbench.
-- **Zero forced cloud fees**: Runs offline speech-to-text (`mlx-whisper` / `faster-whisper`), local `ffmpeg` rendering, isolated Chrome CDP automation, and your own AI engine (`Gemini API`, `Antigravity CLI`, `Claude Code`, `Codex`, `DeepSeek`, `OpenAI`, `OpenRouter`, or local `Ollama`).
+---
+
+## Core Design
+
+1. **Goal-Driven Command Center (*Where We Intend To Go* vs *Where I Am Now*)**:
+   - **Focus Item Card**: Strictly centers on **1 active product** moving through 6 factory stations (`Script → Shoot → Cut → Package → Publish → Review`), with a dedicated **Pipeline & Recycle Bin** view (`#pipeline`) supporting restore and permanent **Clean Slate** purge (never resurrects demo seeds on restart).
+   - **Goal & Reach KPI Card**: Configurable **Weekly Output KPI** (default `3 / week`) + **30-Day Cross-Platform Reach Goal** (default `1,000,000` views) with an automatic reverse-math formula based on your real average views per episode.
+   - **Data Trends**: Platform follower composition bar + switchable **Episode Reach (Views)** / **Diverging Daily Gain & Loss** / **Cumulative Followers** chart.
+   - **12 Opt-In Platforms**: YouTube, X, TikTok, Instagram, Threads, LinkedIn, Meta Business Suite, Douyin, Xiaohongshu, Bilibili, WeChat Channels, and WeChat OA — pick only what you use, with calm "Unconnected" styling for platforms you haven't linked yet.
+2. **3 Declarative SOP Templates**: `talk_video` (talking-head flagship), `screen_or_broll` (screen recording / B-roll), and `text_card` (short posts / English visual cards).
 
 ---
 
 ## Screenshots
 
-All screenshots are generated cleanly in an isolated temp workspace via [`scripts/capture-readme-screenshots.sh`](scripts/capture-readme-screenshots.sh) with zero private paths or cookies.
+All screenshots are generated in an isolated temp workspace via [`scripts/capture-readme-screenshots.sh`](scripts/capture-readme-screenshots.sh) with zero private paths or cookies.
 
 | | |
 |---|---|
 | ![Dailies & Benchmarks](docs/screenshots/01-source.jpg) | ![Topic Pool & Script Editor](docs/screenshots/01-topics.jpg) |
-| **Topics & 7-Angle Teardown**: Read-only Obsidian dailies, 3-layer configurable viral teardown (Lite / Dan Koe 7 Angles / Deep / Custom Prompt), and 2,656 visual materials. | **Draft & Audit**: Push ideas from Pool → Draft → 3-Way Audit → Final Script with auto-scaffolded episode folders. |
+| **Topics & 7-Angle Teardown**: Read-only Obsidian dailies, URL-to-transcript viral teardown (Lite / Dan Koe 7 Angles / Deep / Custom), and 2,656 compact visual materials. | **Draft & Audit**: Clean separation between Drafts and Finalized-Ready-to-Shoot scripts with fullscreen teleprompter & 3-Way Audit. |
 | ![Dual-Mode Cut Workbench](docs/screenshots/02-cut.jpg) | ![12-Platform CDP Auto-Fill](docs/screenshots/03-publish.jpg) |
-| **Dual-Mode Cut**: Rough Cut (`mlx-whisper` + retake/pause removal + `-16 LUFS` + ASS subs + English `.srt`) or Motion Spec Table via an independent Cut Agent. | **Publish & Localize**: Auto-scan `final/上传/`, AI-localize copy per platform (`ZH → EN`), and auto-fill drafts in isolated Chrome with strict read-back verification. |
+| **Dual-Mode Cut**: Rough Cut (`mlx-whisper` + retake/pause removal + `-16 LUFS` + English `.srt`) or Motion Spec Table (`light/medium/heavy`) via an independent Cut Agent. | **Publish & Localize**: 6 motive titles, 3-ratio covers, per-platform `ZH/EN` + `video/image_text/text` strategy, English visual cards, and isolated Chrome draft auto-fill. |
 | ![System & Platform Health](docs/screenshots/06-settings.jpg) | ![Creator Hub Overview](docs/screenshots/07-dashboard-full.jpg) |
-| **System & AI Config**: 12 opt-in platforms, visual API presets (`DeepSeek / OpenAI / OpenRouter / Ollama`), 1-click **Test AI Connection**, and ZH/EN UI switch. | **Creator Hub**: Live cross-platform follower trends, deduplicated episode metrics, and next-action focus bar. |
+| **System & MCP Setup**: 12 opt-in platforms, 1-click MCP installer for Antigravity / Claude Code / Codex, Cookie export/import, and `ZH / EN` bilingual UI switch. | **Creator Hub**: Focus Item + Goal/Reach KPI + Data Trends + real per-platform followers & captured video views. |
 
 ---
 
 ## Architecture
 
 ```text
-┌───────────────────────────┐     ┌────────────────────────────────────────┐
-│ Local Inputs (Read-Only)  │     │ Park Studio Engine (FastAPI + SQLite)  │
-│ • Obsidian Vault & Dailies│────▶│  1. Topics: vault / 7-angle teardown   │
-│ • Viral Benchmark Notes   │     │  2. Cut: mlx-whisper + ffmpeg + EN srt │
-│ • Raw .mp4/.mov / .srt    │     │  3. Publish: AI ZH→EN + CDP (:9333)    │
-└───────────────────────────┘     │  4. Review: live cross-platform metrics│
-                                  └───────────────────┬────────────────────┘
-                                                      │
-         ┌────────────────────────────────────────────┼─────────────────────────────────┐
-         ▼                                            ▼                                 ▼
-┌─────────────────────┐                ┌─────────────────────────────┐      ┌──────────────────────┐
-│ Pluggable AI Engine │                │ Standard Episode Folder     │      │ Isolated Chrome CDP  │
-│ • Global Write Agent│                │ YYYY-MM-DD_<Title>/final/   │      │ • Dedicated Profile  │
-│ • Dedicated Cut CLI │                │   video.mp4 + covers + copy │      │ • 12 Opt-In Platforms│
-│ (Gemini/Codex/API..)│                │   + publish.json (ZH & EN)  │      │ • Fill-Only Guard    │
-└─────────────────────┘                └─────────────────────────────┘      └──────────────────────┘
+┌──────────────────────────────┐     ┌───────────────────────────────────────────────┐
+│ External Agents (MCP Client) │     │ Park Studio Core (FastAPI + SQLite :8792)     │
+│ • Antigravity / Claude /     │────▶│  • workflow.py  SOP Engine + 3 Templates      │
+│   Codex / Cursor (stdio MCP) │     │  • events.py    SSE Live Canvas EventBus      │
+└──────────────────────────────┘     │  • cutter.py    mlx-whisper + ffmpeg          │
+                                     │  • covers.py    3-Ratio Covers + EN Cards     │
+┌──────────────────────────────┐     │  • publisher.py 12 Opt-In CDP Draft Fillers   │
+│ Read-Only Local Inputs       │────▶│  • metrics.py   Live Reach/Retention & KPIs   │
+│ • Obsidian Vault & Dailies   │     └──────────────────────┬────────────────────────┘
+│ • Raw .mp4/.mov / .srt       │                            │
+└──────────────────────────────┘            ┌───────────────┼───────────────┐
+                                            ▼               ▼               ▼
+                                 ┌──────────────────┐ ┌───────────┐ ┌───────────────┐
+                                 │ Browser :8792 or │ │ Standard  │ │ Isolated      │
+                                 │ macOS Swift App  │ │ final/    │ │ Chrome (:9333)│
+                                 │ (SSE Live Sync)  │ │ Package   │ │ Fill-Only     │
+                                 └──────────────────┘ └───────────┘ └───────────────┘
 ```
 
 ---
 
 ## Quick Start
 
-### Option A: macOS Desktop DMG ([Release v0.4.0](https://github.com/zinan92/park-studio/releases/tag/v0.4.0) · Universal Binary)
-
-Download `Park-Studio.dmg` from [Releases](https://github.com/zinan92/park-studio/releases/latest), drag **Park Studio.app** to Applications, and launch (requires Python 3.11+ with `fastapi uvicorn pyyaml httpx` installed locally).
-
-### Option B: One-Line Local Source Install (macOS / Linux)
+### Option A: Local Source Install + Always-On Background Daemon (Recommended)
 
 ```bash
 git clone https://github.com/zinan92/park-studio.git
 cd park-studio
 bash scripts/install.sh
+
+# Verify dependencies & register MCP into your Agent client
+park-studio doctor
+park-studio mcp install antigravity   # or: claude / codex / cursor
 ```
 
-Open `http://127.0.0.1:8792/` — click **`EN`** in the top bar (auto-detected on non-Chinese browsers) and pick only the platforms you publish to in the Onboarding modal.
+Open `http://127.0.0.1:8792/` in your browser (click **`EN`** in the top bar for English). On macOS, you can enable the silent `launchd` background daemon (`com.parkstudio.server`) from **System** so `localhost:8792` and MCP stay online automatically at login without keeping a desktop window open.
 
-### Option C: Let Your AI Agent Install It
+### Option B: macOS Desktop DMG (Universal Binary)
 
-Send [`agent-install.md`](agent-install.md) or this prompt to Gemini / Antigravity / Claude Code / Codex:
+Download `Park-Studio.dmg` from [Releases](https://github.com/zinan92/park-studio/releases/latest) (or run `bash scripts/build-macos-app.sh` locally), drag **Park Studio.app** to Applications, and launch.
 
-```text
-Clone https://github.com/zinan92/park-studio locally, install dependencies, start it on http://127.0.0.1:8792, and verify ffmpeg and mlx-whisper availability.
+### Cross-Mac Cookie Migration
+
+```bash
+park-studio cookies export ~/Desktop/park-cookies.json   # old Mac (chmod 600)
+park-studio cookies import ~/Downloads/park-cookies.json # new Mac
 ```
 
 ---
 
 ## Safety Boundaries
 
-- **Human-in-the-loop publishing**: Domestic platforms (Douyin, Xiaohongshu, Bilibili, WeChat Channels) and social composers stop at pre-filled drafts with pre-submit screenshots — you review and click the final Publish button yourself.
-- **Strictly read-only Obsidian access**: Park Studio only scans and reads `.md` notes; it never edits, renames, or deletes your vault files.
-- **Isolated browser profile**: Multi-platform CDP runs in `~/.park-studio/chrome-profile` (`:9333`), completely separate from your daily browser.
-- **100% local data**: Configs (`~/.park-studio/config.yaml`), SQLite DB (`studio.db`), and screenshots stay on your machine.
+- **Creator owns the voice**: SOP & MCP instructions strictly forbid ghostwriting first drafts or picking topics behind your back.
+- **Human-in-the-loop publishing**: Draft auto-fill always stops before clicking final Publish with pre-submit screenshots — you review and approve each platform yourself.
+- **Strictly read-only Obsidian access**: Never modifies, renames, or deletes vault files.
+- **Isolated browser profile**: Runs in `~/.park-studio/chrome-profile` (`:9333`), completely separate from your daily browser.
+- **100% local data**: Configs, SQLite DB, cookies, and `launchd` plist (`0600`) stay strictly on your machine.
 
 ---
 
@@ -132,31 +152,65 @@ Default local endpoint: `http://127.0.0.1:8792`
 
 | Method | Endpoint | Description |
 |---|---|---|
-| `GET` | `/api/health` | Health check for desktop shell & daemon |
-| `GET` | `/api/bootstrap` | Load config, onboarding state, 12 platform statuses, topics, cut project & analytics |
-| `POST` | `/api/onboarding/complete` | Save selected platform subset (1–12) & default AI backend |
-| `POST` | `/api/ai/test` | Verify connectivity & latency for configured CLI or OpenAI-compatible API |
-| `POST` | `/api/benchmarks/teardown` | Run 3-layer configurable teardown (`lite` / `standard` 7 angles / `deep` / `custom`) |
-| `POST` | `/api/cut/{cut_id}/transcribe` | Background local `mlx-whisper` / `faster-whisper` transcription + retake detection |
-| `POST` | `/api/cut/{cut_id}/translate-srt` | Generate idiomatic English (or bilingual) `.srt` subtitles for overseas platforms |
-| `POST` | `/api/cut/{cut_id}/render` | Background 2-pass `-16 LUFS` rough-cut render + faststart + auto-land to Publish |
-| `POST` | `/api/publish/{ep_id}/localize` | AI-localize episode title, caption & hashtags (`ZH → EN` + platform voice) into `publish.json` |
-| `POST` | `/api/publish/{ep_id}/fill` | Auto-fill target platform draft via isolated Chrome CDP with strict read-back verification |
+| `GET` | `/api/health` | Health check, Obsidian mount status & detected local AI engines |
+| `GET` | `/api/bootstrap` | Load config, goals/KPIs, pipeline, SOP item, 12 platforms & analytics |
+| `GET` | `/api/events` | **SSE Live Canvas stream** for real-time Agent → UI updates |
+| `GET` | `/api/workflow/status` | Active SOP item, Weekly KPI, 30-day Reach & `nextForAgent` guidance |
+| `POST` | `/api/workflow/start` | Register creator's own topic & script into the active pipeline |
+| `POST` | `/api/workflow/ingest-video` | Ingest raw `.mp4/.mov` → transcribe, A/B-roll plan, 3s Hook ideas & 6 motive titles |
+| `POST` | `/api/workflow/decide` | Apply human decisions (title, Hook, `light/medium/heavy` motion, cover idea) |
+| `POST` | `/api/workflow/produce` | Generate 3-ratio covers & localized multi-platform copy/cards + live preview |
+| `POST` | `/api/workflow/prepare-publish` | Auto-fill enabled platforms via isolated Chrome CDP (stops for human approval) |
+| `GET` / `POST` | `/api/pipeline` · `/api/lifecycle/purge` | View active pipeline & recycle bin; restore or permanently purge for Clean Slate |
+| `GET` / `POST` | `/api/mcp/config` · `/api/mcp/install` | Print MCP config or install into Antigravity / Claude Code / Codex |
+
+---
+
+## Testing
+
+```bash
+PYTHONPATH=src python3 -m pytest -v
+# ==================== 42 passed ====================
+```
 
 ---
 
 ## For AI Agents
 
+Connect via standard **MCP (stdio)** — zero extra dependencies required:
+
+```json
+{
+  "mcpServers": {
+    "park-studio": {
+      "command": "python3",
+      "args": ["-m", "park_studio.mcp_server"],
+      "env": {
+        "PARK_STUDIO_URL": "http://127.0.0.1:8792"
+      }
+    }
+  }
+}
+```
+
 ```yaml
 name: park-studio
-version: 0.3.0
-capability:
-  summary: Local Creator OS with bilingual ZH/EN UI, 3-layer 7-angle teardown, dual-mode video cut + English SRT export, AI ZH->EN multi-platform copy localization, 12 opt-in CDP draft fillers, and real SQLite analytics.
-  in: Read-only Obsidian vault + benchmark notes + local raw video (.mp4/.mov) or .srt + local AI CLI/API
-  out: Structured scripts + -16 LUFS faststart MP4 + English .srt + localized 12-platform publish.json & pre-filled drafts + SQLite live analytics
-  adapters: [gemini-api, agy, gemini, claude, codex, openai-api, mlx-whisper, faster-whisper, chrome-cdp]
+version: 0.6.0
+protocol: mcp-stdio-jsonrpc-2.0 + http-rest + sse
 api_base_url: http://127.0.0.1:8792
-install_command: bash scripts/install.sh
+live_events: GET /api/events
+mcp_tools:
+  - studio_get_status
+  - studio_list_workflows
+  - studio_start_item
+  - studio_ingest_video
+  - studio_apply_decisions
+  - studio_produce_package
+  - studio_prepare_publish
+  - studio_mark_published
+  - studio_archive_item
+  - studio_collect_metrics
+install_command: bash scripts/install.sh && park-studio mcp install antigravity
 start_command: PYTHONPATH=src python3 -m park_studio.server serve --host 127.0.0.1 --port 8792
 health_check: GET /api/health
 ```

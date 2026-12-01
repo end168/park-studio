@@ -4,54 +4,79 @@
 
 **简体中文** · [English](README.en.md)
 
-> *「你拍一条 10 分钟口播，结果花 2 小时剪停顿、改文案、在多平台后台重复传视频。」*
+> *「你拍一条 10 分钟口播，结果花 2 小时剪停顿、出封面、改文案、在十几个平台后台重复传视频——现在把它交给一个懂你流程的本地 Agent 团队。」*
 
 [![Python](https://img.shields.io/badge/python-3.11+-blue.svg)](https://python.org)
 [![FastAPI](https://img.shields.io/badge/FastAPI-local-009688.svg)](https://fastapi.tiangolo.com)
+[![MCP Server](https://img.shields.io/badge/MCP-10%20Tools%20%2B%20SSE-6e40c9.svg)](#agent-first--mcp-实时联动)
 [![macOS App](https://img.shields.io/badge/macOS-WKWebView%20DMG-111111.svg)](https://github.com/zinan92/park-studio/releases/latest)
-[![Release](https://img.shields.io/badge/release-v0.5.0-orange.svg)](https://github.com/zinan92/park-studio/releases/tag/v0.5.0)
+[![Tests](https://img.shields.io/badge/tests-42%20passed-22a06b.svg)](#验证与测试)
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
 
-**把「选题 → 双模式本地剪辑 → 12 平台按需半自动填表 → 全网真实复盘」收拢进一个本地开源工作台，数据 100% 留在你的硬盘。**
+**开源本地、Agent-First 的一人多平台内容中控：把「目标 KPI → 单条 Item 生命周期 → 双模式本地剪辑 → 3 比例封面与中英本地化 → 12 平台按需半自动填表 → 全网真实触达复盘」收拢进本地 SQLite + 标准 MCP Server，数据 100% 留在你的硬盘。**
 
-[长什么样](#长什么样) · [它解决什么问题](#它解决什么问题) · [快速开始](#快速开始) · [架构](#架构) · [它和同类有什么不同](#它和同类有什么不同) · [安全边界](#安全边界) · [API 参考](#api-参考) · [For AI Agents](#for-ai-agents)
+[Agent-First + MCP](#agent-first--mcp-实时联动) · [长什么样](#长什么样) · [核心理念](#核心理念) · [快速开始](#快速开始) · [架构](#架构) · [安全边界](#安全边界) · [API 参考](#api-参考) · [For AI Agents](#for-ai-agents)
 
 </div>
 
 ---
 
 <p align="center"><img src="docs/screenshots/hero.jpg" alt="Park Studio 双模式本地剪辑工作台首屏" width="920"></p>
-<p align="center"><sub>Park Studio 双模式本地剪辑工作台：原生检测本机 ffmpeg 与 mlx-whisper，支持一键粗剪与独立剪辑 Agent 动效镜头表。</sub></p>
+<p align="center"><sub>Park Studio：原生本地 FastAPI + SQLite + 标准 MCP Server + SSE 实时联动看板，支持直接从浏览器 <code>localhost:8792</code> 或 macOS 原生桌面壳使用。</sub></p>
 
 ```text
-in   Obsidian 笔记/日报(只读) + 对标爆款目录 + 原片 .mp4/.mov 或剪映 .srt + 本地 AI 引擎
-out  口播定稿 + 统一工程目录(final/上传/) + -16 LUFS faststart 成片 + 12 平台按需草稿 + 真实作品复盘库
+in   Obsidian 日报/笔记(只读) + 对标爆款目录 + 原片 .mp4/.mov 或剪映 .srt + 本地 AI 引擎 / 外部 MCP Agent
+out  单条 Item 流水线状态 + 3 比例封面 + 6 动机标题 + -16 LUFS faststart 成片 + 12 平台按需草稿 + 全网实测触达/留存复盘
 
-fail 未安装 ffmpeg / mlx-whisper       → 剪辑台顶部体检胶囊标红并给出本机安装命令，不静默崩溃
-fail 平台登录态过期或跳转登录页        → 专用 Chrome CDP 自动中止填表并标记需重扫，不误操作账号
-fail 本地 AI CLI 报错（如旧 gemini-cli）→ 按配置自动回退至 Antigravity CLI (agy) 或环境变量 GEMINI_API_KEY
-fail 尚未采集任何已发作品              → 大屏与复盘页如实显示空态与采集按钮，绝不伪造假数据充数
+fail 未安装 ffmpeg / mlx-whisper        → 剪辑台顶部体检胶囊标红并给出本机安装命令，不静默崩溃
+fail 从未登录的平台（如未接入的海外号）   → 安静标为「未接入」，不误报红框；仅在「已接入账号掉线」时弹出紧凑提醒
+fail 本地 AI CLI 报错或偶发网络波动      → 自动 3 次退避重试并回退至 Antigravity CLI / GEMINI_API_KEY
+fail 尚未采集任何已发作品               → 严格零假数据，大屏与复盘页如实显示空态与采数入口
 ```
 
-Adapters: `gemini-api` · `agy (Antigravity CLI)` · `gemini` · `claude` · `codex` · `openai-compatible api` · `mlx-whisper` · `faster-whisper` · `chrome-cdp (:9333)`
+Adapters: `mcp (stdio · 10 tools)` · `sse (/api/events)` · `gemini-api` · `agy (Antigravity CLI)` · `gemini` · `claude` · `codex` · `openai-compatible api` · `mlx-whisper` · `faster-whisper` · `chrome-cdp (:9333)`
 
 ---
 
-## 它解决什么问题
+## Agent-First + MCP 实时联动
 
-事情通常是这样的：你的选题散在 Obsidian、每日资讯和收藏夹里；口播拍完要先转字幕、剪掉停顿和说错重来的废句、统一音量；成片导出来以后，还要把同一个视频、三张不同比例的封面和一套文案，在抖音、小红书、B 站、视频号、YouTube、X、公众号、TikTok、Instagram、Threads、LinkedIn、Meta 等多平台后台反复上传粘贴；发完想复盘哪条跑出了 3 倍播放，又得切回各家后台抄数字。
+很多创作者不想学一套复杂后台怎么点来点去。Park Studio 内置了**零外部依赖的标准 MCP Server**（JSON-RPC 2.0 over stdio）与 **SSE 实时联动看板（Live Canvas）**：
 
-> **支持 12 个平台，但绝不强制全填**：首次启动引导页（以及随时可重新打开的「选平台引导」）支持按需勾选——如果你平时只发 3 个或 5 个平台，就只选那几个，没勾的平台会自动隐藏，不会打扰体检、发布和大屏。
+- **你跟 Agent 对话，面板实时跟着变**：把 Park Studio 接到 **Antigravity / Claude Code / Codex / Cursor** 后，你可以直接用自然语言推进整条视频；Agent 每执行一步（接管原片、产出 6 标题、生成 3 比例封面、填好平台草稿），你开在旁边的 `http://127.0.0.1:8792` 窗口都会通过 `GET /api/events` **自动实时刷新并弹出预览**。
+- **清晰的人机硬边界（内置在 SOP 状态机与 MCP 规则里）**：
+  - **人守住核心竞争力与拍板**：选题与写稿（**Agent 绝不代写初稿**）、拍摄原片、前 3 秒 Hook 把关、6 选 1 标题（或自写）、动效档位（只选 `轻 / 中 / 重`，不用逐镜头挑）、封面一句话想法、逐平台最终 Approve 发布。
+  - **Agent 驱动流程与 80% 后期包装**：盯紧每周 KPI 与 30 天触达目标、原片转写删口误、判口播/非口播与 A/B-roll 切点、出前 3 秒 Hook 建议与 6 动机标题、生成 3 比例封面、中英分平台文案适配、专用 Chrome 自动填表、发后静默采数。
+- **一行命令一键接入本机 Agent**：
 
-市面上要么是按月收订阅费、还要交出账号 Cookie 的云端 SaaS，要么是散落一地的脚本——脚本自己能跑通，换台电脑或者过两周自己都忘了命令怎么敲。
-
-**Park Studio 换了一种思路**：一个纯本地运行的 FastAPI + SQLite 中控（带 1.7 MB 原生 Swift macOS 桌面壳），只用四个顶栏工作台串联整条生产线：
-
-```text
-[ 中控 | 选题 | 剪辑 | 发布 | 复盘 ]
+```bash
+park-studio mcp install antigravity   # 写入 ~/.gemini/antigravity/mcp_config.json
+park-studio mcp install claude        # 写入 ~/.claude.json
+park-studio mcp install codex         # 写入 ~/.codex/config.toml
+park-studio mcp config                # 查看标准 JSON / TOML 配置片段
 ```
 
-能本地跑的绝不上云（语音转写用 `mlx-whisper` / `faster-whisper`，剪辑渲染用 `ffmpeg`，多平台填表用隔离 Profile 的专用 Chrome CDP，AI 推理直连你本机已有的 Gemini / Antigravity / Claude / Codex），没有强制 API 账单，也不碰你的日常浏览器和笔记原文件。
+> 也可直接在网页 `● 系统` → **「🤖 外部 Agent MCP 接入」** 点按钮一键写入，安全合并绝不覆盖已有其他 MCP 服务。
+
+---
+
+## 核心理念
+
+### 1. 目标驱动中控（Where We Intend To Go vs Where I Am Now）
+打开首页不再堆砌无关数据，而是直给三层核心视图：
+- **顶部双主卡**：
+  - **左卡「当前推进（唯一在制产品）」**：坚持一次专注推进 **1 条**内容，从写稿 → 开拍 → 剪辑 → 打包 → 发布一路打穿；已发完的自动进复盘，放弃的进 **「流水线 · 回收站」** 支持随时恢复或一键彻底清空（Clean Slate，重启绝不复活演示数据）。
+  - **右卡「目标与进度」**：自定义 **每周发布 KPI**（默认 `3 条/周`，达标变绿、未达标标出距上次发布天数）+ **过去 30 天全平台触达目标**（默认 `100 万` 播放），自动用你实测的单期均播帮你算好倒推公式（*按当前单期均触达需发几条 / 若打到 10 万均播只需发几条*）。
+- **中间「数据趋势」**：左侧看全平台总粉丝占比构成条，右侧一键切换 **每期触达（播放量）** / **每日涨掉粉（双向柱状图）** / **累计总粉丝**。
+- **底部「各平台趋势」**：支持 **12 平台按需启用**（抖音、小红书、B 站、视频号、YouTube、X、公众号、TikTok、Instagram、Threads、LinkedIn、Meta），已接入平台同时展示真实粉丝与实测总播放，未接入平台安静显示「未接入」。
+
+### 2. 工厂流水线 + 3 套声明式 SOP 模板
+全站收敛为 5 个极简顶栏工作台，单条内容在写稿 / 审稿 / 剪辑 / 打包 / 发布顶部共用统一 6 工位进度条：
+
+```text
+[ 中控（总览 · 流水线/回收站） | 选题（日报/对标 · 选题与写稿） | 剪辑（剪辑工作台 · 视觉素材库） | 发布（标题封面 · 一键填表） | 复盘（同龄/抖音深度分析 · 转化归因） ]
+```
+
+内置 3 套数据驱动 SOP：`talk_video`（口播视频主流程）、`screen_or_broll`（非口播/录屏混剪）、`text_card`（纯图文/英文短帖）。
 
 ---
 
@@ -59,72 +84,63 @@ Adapters: `gemini-api` · `agy (Antigravity CLI)` · `gemini` · `claude` · `co
 
 所有截图均由仓库内置的脱敏脚本 [`scripts/capture-readme-screenshots.sh`](scripts/capture-readme-screenshots.sh) 在隔离临时目录实跑生成，零个人路径或账号隐私。
 
-### 01 · 选题（日报 · 对标爆款 · 选题池）
+### 01 · 选题（日报 · 对标爆款 · 选题与写稿）
 
 | | |
 |---|---|
 | ![找日报与对标](docs/screenshots/01-source.jpg) | ![选题池与写稿骨架](docs/screenshots/01-topics.jpg) |
-| **输入（in）**：只读挂载本地 Obsidian 日报、搞钱机会卡、对标爆款库与素材库，一键 `+ 加入选题`。 | **推进**：选题池按「盘 → 写 → 审 → 定稿」推进，支持本机 AI 生成开头钩子与三路审稿。 |
+| **输入（in）**：只读挂载本地 Obsidian 日报、搞钱机会卡、对标爆款库（支持贴任意视频链接自动抓字幕 + 7 角度拆解），一键 `+ 加入选题`。 | **推进**：明确区分「草稿中」与「已定稿 · 待开拍」，支持全屏提词器、本机 AI 钩子与三路审稿。 |
 
 ### 02 · 剪辑（双模式本地剪辑台）与 发布（12 平台按需半自动填表）
 
 | | |
 |---|---|
 | ![双模式本地剪辑台](docs/screenshots/02-cut.jpg) | ![12 平台自研 CDP 自动填表](docs/screenshots/03-publish.jpg) |
-| **双模式剪辑**：默认「一键粗剪」（`mlx-whisper` 离线转写 → 删口误/压停顿/挑 Hook → `-16 LUFS` 渲染）；切「高级动效」可导入 `.srt` 让独立剪辑 Agent 排 Spec Table。 | **输出（out）**：支持 12 平台按需启用，自研 MIT CDP 引擎在专用 Chrome 传视频、填标题文案与话题并回读校验；国内 4 家严格「只填不点发」。 |
+| **双模式剪辑**：默认「一键粗剪」（`mlx-whisper` 离线转写 → 删口误/压停顿/挑 Hook → `-16 LUFS` 渲染 + 英文 `.srt`）；切「高级动效」支持轻/中/重档位与独立剪辑 Agent 排镜头表；内置 2,656 款紧凑缩略图视觉素材库（含 124 款视频模板悬停预览）。 | **输出（out）**：6 动机备选标题 + 1 秒本地抽帧 3 比例封面 + 分平台中/英文与视频/图文/纯文字策略 + 专用 Chrome 严格回读校验填表，国内 4 家严格「只填不点发」。 |
 
-### 03 · 诚实空态（Fail / Empty State）与 Obsidian 知识库
+### 03 · 诚实空态与 Obsidian 知识库
 
 | | |
 |---|---|
 | ![复盘空态展示](docs/screenshots/04-review-empty.jpg) | ![Obsidian 三栏知识库](docs/screenshots/05-kb.jpg) |
-| **空态（fail/empty）**：尚未采集平台数据时直接提示「真实作品数据待采集」与一键采集入口，不用假数字糊弄。 | **知识库**：3 栏只读视图直观展示挂载的 Obsidian 文件夹，可按文件夹逐个开关 AI 写稿参考权限。 |
+| **零假数据与深度复盘**：尚未采集时如实空态；采集后自动做跨平台单期归并（支持手动合并/拆分）、抖音 2s 留存 / 5s 完播 / 均看 / 封面点击 / 单条涨粉体检与可视化高管周报。 | **知识库**：3 栏只读视图直观展示挂载的 Obsidian 文件夹，按文件夹控制 AI 参考范围。 |
 
-### 04 · 系统总览（12 平台按需体检 + 全局 / 剪辑 Agent 拆分）
+### 04 · 系统总览（12 平台体检 + MCP 一键接入 + Agent 拆分）
 
 | | |
 |---|---|
 | ![系统总览与平台体检](docs/screenshots/06-settings.jpg) | ![中控大屏完整视图预览](docs/screenshots/07-dashboard-full.jpg) |
-| **系统台**：一屏看清守护进程、Obsidian 挂载、专用 Chrome `:9333` 与 12 平台按需开关体检；下方支持把写作 Agent、可选 API 预设（DeepSeek / OpenAI / OpenRouter / Ollama）与独立剪辑 Agent 拆开配置并一键测通。 | **中控大屏**：顶部「正在做」推进条直达停下的集数与待点发平台，下方汇总你已启用平台的真实粉丝与单期数据。 |
-
-<details><summary>整页：中控大屏完整长截图</summary>
-<p align="center"><img src="docs/screenshots/07-dashboard-full.jpg" alt="Park Studio 中控大屏整页" width="900"></p>
-</details>
-
-全部截图均存档于 [`docs/screenshots/`](docs/screenshots/)，任何人随时可运行 `bash scripts/capture-readme-screenshots.sh` 重录。
+| **系统台**：一屏看清守护进程、Obsidian 挂载、专用 Chrome `:9333`、12 平台开关、全局/剪辑 Agent 拆分与 **MCP 一键接入（Antigravity / Claude Code / Codex）**。 | **中控大屏**：顶部「当前推进 + 目标进度 KPI」，中间「数据趋势（每期触达 / 涨掉粉 / 总粉丝）」，底部各平台实测卡片。 |
 
 ---
 
 ## 架构
 
 ```text
-┌───────────────────────────┐     ┌────────────────────────────────────────┐
-│ 本地输入 (只读 / 不篡改)    │     │ Park Studio 本地引擎 (FastAPI + SQLite) │
-│ • Obsidian 知识库 & 日报   │────▶│  1. 选题: vault / benchmarks / materials│
-│ • 对标爆款拆解目录         │     │  2. 剪辑: mlx-whisper + videocut + ffmpeg│
-│ • 原片 .mp4/.mov / .srt    │     │  3. 发布: projects 标准目录 + cdp (:9333)│
-└───────────────────────────┘     │  4. 复盘: metrics 真实作品跨平台归并     │
-                                  └───────────────────┬────────────────────┘
-                                                      │
-         ┌────────────────────────────────────────────┼─────────────────────────────────┐
-         ▼                                            ▼                                 ▼
-┌─────────────────────┐                ┌─────────────────────────────┐      ┌──────────────────────┐
-│ 本地 AI 引擎(可拆分)  │                │ 统一视频工程目录 (标准约定)   │      │ 专用 Chrome (CDP)    │
-│ • 全局写作 Agent     │                │ YYYY-MM-DD_<标题>/final/上传/│      │ • 独立 Profile 隔离   │
-│ • 独立剪辑 Agent     │                │   视频.mp4 + 3比例封面 + 文案 │      │ • 12 平台按需填表   │
-│ (Gemini/agy/Codex..)│                │   + publish.json            │      │ • 国内 4 家只填不发   │
-└─────────────────────┘                └─────────────────────────────┘      └──────────────────────┘
+┌──────────────────────────────┐     ┌───────────────────────────────────────────────┐
+│ 外部 Agent (MCP Client)       │     │ Park Studio 本地核心 (FastAPI + SQLite :8792)  │
+│ • Antigravity / Claude /     │────▶│  • workflow.py  SOP 状态机 + 3 套流程模板      │
+│   Codex / Cursor (stdio MCP) │     │  • events.py    SSE Live Canvas 实时事件总线   │
+└──────────────────────────────┘     │  • cutter.py    mlx-whisper + ffmpeg 粗剪/动效 │
+                                     │  • covers.py    3 比例封面 + 英文杂志图文卡    │
+┌──────────────────────────────┐     │  • publisher.py 12 平台按需 CDP 严格填表       │
+│ 本地只读输入                  │────▶│  • metrics.py   粉丝/触达/留存采集与每周 KPI   │
+│ • Obsidian 日报/知识库/对标   │     └──────────────────────┬────────────────────────┘
+│ • 原片 .mp4/.mov / .srt      │                            │
+└──────────────────────────────┘            ┌───────────────┼───────────────┐
+                                            ▼               ▼               ▼
+                                 ┌──────────────────┐ ┌───────────┐ ┌───────────────┐
+                                 │ 浏览器 localhost │ │ 统一工程  │ │ 专用 Chrome   │
+                                 │ 或 macOS 原生壳  │ │ final/上传│ │ CDP (:9333)   │
+                                 │ (SSE 实时联动)   │ │ 成片+封面 │ │ 隔离 Profile  │
+                                 └──────────────────┘ └───────────┘ └───────────────┘
 ```
 
 ---
 
 ## 快速开始
 
-### 方式 A：下载 macOS 桌面安装包（[Release v0.4.0](https://github.com/zinan92/park-studio/releases/tag/v0.4.0) · Universal 双架构）
-
-从 [Releases](https://github.com/zinan92/park-studio/releases/latest) 下载 `Park-Studio.dmg`（1.7 MB 纯原生 Swift `WKWebView` 壳 + 内嵌后端，需本机已装 Python 3.11+ 及 `fastapi / uvicorn / pyyaml / httpx`），拖入「应用程序」双击打开。
-
-### 方式 B：一行命令本地源码启动（macOS / Linux）
+### 方式 A：一行源码安装 + 后台常驻（推荐，直接用浏览器 `localhost:8792` + MCP）
 
 ```bash
 git clone https://github.com/zinan92/park-studio.git
@@ -132,19 +148,33 @@ cd park-studio
 bash scripts/install.sh
 ```
 
-启动后打开 `http://127.0.0.1:8792/`（首次启动可按界面引导配置本地目录与 AI 引擎）。
+启动后浏览器打开 `http://127.0.0.1:8792/` 即可使用。想让它**开机后台静默常驻**（不用开桌面 App 壳子，`localhost:8792` 和 MCP 永远在线）：
 
-### 方式 C：交给你的 Coding Agent 自动安装（推荐）
+```bash
+# 1. 环境体检
+park-studio doctor
 
-把 [`agent-install.md`](agent-install.md) 或下面这句话直接发给 Claude Code / Codex / Gemini CLI / Antigravity / Cursor：
+# 2. 注册 MCP 到你的外部 Agent（三选一或全装）
+park-studio mcp install antigravity
+park-studio mcp install claude
+park-studio mcp install codex
+```
+
+在网页 `● 系统` 点 **「生成 macOS 开机自启」**（或在 Python 调用 `daemon.install_launchd(port=8792, load=True)`），会自动生成 600 权限的 `~/Library/LaunchAgents/com.parkstudio.server.plist` 并完整继承 `PATH` 与环境变量。
+
+### 方式 B：下载 macOS 原生桌面安装包（Universal 双架构 DMG）
+
+从 [Releases](https://github.com/zinan92/park-studio/releases/latest) 下载 `Park-Studio.dmg`（纯原生 Swift `WKWebView` 壳 + 内嵌后端，需本机已装 Python 3.11+），拖入「应用程序」双击打开；或源码目录运行 `bash scripts/build-macos-app.sh` 本地打包。
+
+### 方式 C：交给你的 Coding Agent 自动安装
+
+把 [`agent-install.md`](agent-install.md) 或下面这句话直接发给 Antigravity / Claude Code / Codex / Cursor：
 
 ```text
-请帮我把 https://github.com/zinan92/park-studio 克隆到本地，用 venv 执行 pip install -e .，跑一遍 `park-studio doctor` 检查所有依赖，并在 http://127.0.0.1:8792 启动服务。
+请帮我把 https://github.com/zinan92/park-studio 克隆到本地，用 venv 执行 pip install -e .，跑一遍 `park-studio doctor` 检查依赖，在 http://127.0.0.1:8792 启动服务，并运行 `park-studio mcp install` 接入我的 MCP 配置。
 ```
 
 ### 跨电脑迁移登录态与数据（无需全平台重新扫码）
-
-macOS 上直接复制 Chrome Profile 会因 Keychain 密钥不同而失效。使用内置 CDP 命令一键迁移：
 
 ```bash
 # 旧电脑导出（已解密 Cookies，600 权限）
@@ -154,204 +184,140 @@ park-studio cookies export ~/Desktop/park-cookies.json
 park-studio cookies import ~/Downloads/park-cookies.json
 ```
 
-### 装完后的第一句话（验证闭环）
-
-1. 首次启动在**新手引导弹窗**中只勾选你真正在发的平台（从 12 个支持平台里选 1–5 个或全部都行，随时可在 `● 系统` 改）并选好 AI 引擎（支持 `Gemini API` / `Antigravity` / `Claude Code` / `Codex` / DeepSeek·OpenAI·OpenRouter·Ollama 可选 API，支持一键「测试 AI 连通性」）；
-2. 切到 **`剪辑`** → 填入一条本地 `.mp4` 原片 → 点 **`本机 mlx_whisper 离线转写 + 标口误`** → 勾 1–2 句原话 Hook → 点 **`一键开始粗剪渲染并落盘`**；
-3. 渲染完成后点 **`一键去发布工作台填表 ›`**，在专用 Chrome 里核对后亲自点击发布。
-
 ---
 
 ## 功能一览
 
-| 模块 | 能力 | 交付产物 | 状态 |
-|---|---|---|---|
-| **选题** | 日报解析、对标爆款库（3× 筛选 + 追踪抓取 + **3 层可配置拆解 / Dan Koe 7 角度**）、选题池、三路审稿 | 选题卡片、7 角度一键开稿、口播定稿与标准工程目录 | 已完成 |
-| **素材与知识库** | 2,656 款视觉素材库（图片 / 视频动效 / 做视频 / 视频案例分页预览）、3 栏只读 Obsidian 知识库 | 带 `{topic}` 自动替换的提示词、可控上下文范围 | 已完成 |
-| **剪辑（粗剪）** | `mlx-whisper` / `faster-whisper` 本地转写、自动标停顿/重来/语气词、Hook 勾选、`ffmpeg` `-16 LUFS` 渲染、**一键生成英文 `.srt` 外挂字幕** | `faststart` 成片 `.mp4`（含可选 ASS 字幕）+ 英文 `.srt`，自动落盘到 `final/上传/` | 已完成 |
-| **剪辑（动效）** | 剪映 `.srt` 毫秒解析、独立剪辑 Agent 排 Spec Table 镜头表、后台实时日志 | `worktable.json` + 镜头卡方案 | 已完成 |
-| **发布** | 统一工程目录扫描、**一键 AI 分平台本地化改写（中文 → 地道英文标题/正文/Hashtags）**、**12 平台按需启用**严格回读校验填表 | 分平台中/英 `publish.json` + 平台草稿页 + 提交前 JPEG 截图存档 | 已完成 |
-| **复盘与双语** | 多平台真实作品与粉丝采集、同内容跨平台归并、7 页签定位卡、**全站 `中 / EN` 双语界面切换** | 真实播放/互动散点图、跨平台单期复盘表 | 已完成 |
-
----
-
-## 它和同类有什么不同
-
-| 维度 | 云端多平台分发 SaaS | 零散 CLI / 自动化脚本 | Park Studio |
-|---|---|---|---|
-| **账号与数据归属** | 需托管 Cookie / OAuth，数据在第三方服务器 | 本地运行，但配置和产物散落各处 | **100% 留在 `~/.park-studio/` 与本地硬盘**，零云端上传 |
-| **AI 与转写费用** | 绑定平台按月/按字数付费 | 各自独立配置 Key | **零强制付费 API**：直连本机 `mlx-whisper` + 本机 CLI / 自带 `GEMINI_API_KEY` |
-| **发布风控边界** | 全自动接口发布，易触发风控或误发 | 容易漏核对封面/话题 | 隔离专用 Chrome Profile；**国内 4 家严格「只填不点发」**，最后确认归人 |
-| **全链路衔接** | 只做分发或只做剪辑，中间靠人搬文件 | 每步手动传文件路径 | 统一工程目录规范，**剪完自动落盘并载入发布台** |
+| 模块 | 核心能力 | 交付产物 |
+|---|---|---|
+| **中控 & 目标 KPI** | 唯一在制焦点卡、每周发布 KPI（默认 3 条/周）+ 30 天触达目标倒推公式、全平台粉丝占比 + 每期触达 / 双向涨掉粉图、**流水线 · 回收站（Clean Slate 清空）** | 目标进度盘、可恢复/彻底清理的回收站 |
+| **Agent MCP & SSE** | 10 个标准 MCP Tools（零额外依赖 stdio）、3 套 SOP 模板、严格人机硬边界、`GET /api/events` SSE 面板实时联动 | 外部 Agent 直接驱动整条流程，面板边聊边预览 |
+| **选题与素材** | Obsidian 日报 / 搞钱卡 / 知识库只读挂载、贴链接抓字幕 + 7 角度对标拆解、2,656 款紧凑视觉素材库（含 124 款做视频样片悬停预览）、三路审稿 | 选题卡片、口播定稿、标准工程目录 |
+| **双模式剪辑** | 一键粗剪（`mlx-whisper` / `faster-whisper` 转写 → 删口误/压停顿/挑 Hook → `-16 LUFS` 渲染 + 英文 `.srt`）、高级动效（轻/中/重档位 + Spec Table） | `faststart` 成片 `.mp4` + 英文 `.srt` + `worktable.json` |
+| **打包与 12 平台发布** | 6 动机备选标题、1 秒本地抽帧 3 比例封面、分平台 `ZH/EN/双语` 与 `视频/图文/纯文字` 策略、纯英文杂志图文卡、专用 Chrome 严格回读填表 | 3 比例封面、英文图文卡、`publish.json`、平台草稿 + 提交前截图 |
+| **全网真实复盘** | 抖音（含 2s 留存 / 5s 完播 / 均看 / 封面点击 / 单条涨粉）、小红书、B 站、视频号、YouTube、X、公众号、LinkedIn 等真实采数；手动合并/拆分期次；可视化高管周报；`中 / EN` 双语界面 | 同龄复盘表、留存散点图、可复制高管周报 |
 
 ---
 
 ## 安全边界
 
-- **国内 4 家平台绝不代点最终发布**：抖音、小红书、B 站、视频号严格停在「视频已传、标题文案与话题已填、已截提交前存档图」，必须由创作者亲自核对并点击发布。
-- **Obsidian 笔记库严格只读**：只扫描和读取 `.md` 文件用于展示与上下文检索，绝不修改、重命名或删除你的任何笔记。
-- **不碰你的日常浏览器**：多平台自动化运行在独立目录 `~/.park-studio/chrome-profile`（CDP `:9333`），与你日常 Chrome 完全隔离。
-- **开源仓库零个人隐私**：你的目录路径、AI 配置、数据库与截图全部存在 `~/.park-studio/`；代码仓库通过隐私正则扫描确保零私人路径、Cookie 或密钥。
+- **内容灵魂归人**：SOP 与 MCP 规则明确约束 Agent 绝不代写初稿、不替人拍板最终标题与发布。
+- **国内 4 家平台绝不代点最终发布**：抖音、小红书、B 站、视频号严格停在「视频已传、标题文案与话题已填、已截提交前存档图」，必须由创作者亲自核对并点击 Approve/发布。
+- **Obsidian 笔记库严格只读**：绝不修改、重命名或删除你的任何笔记。
+- **不碰你的日常浏览器**：多平台自动化运行在独立目录 `~/.park-studio/chrome-profile`（CDP `:9333`）。
+- **开源仓库零个人隐私**：个人配置、数据库、Cookie 与 `launchd` plist（`600` 权限）全部留在你本机。
 
 ---
 
 ## API 参考
 
-本地服务默认监听 `http://127.0.0.1:8792`，核心 HTTP 接口如下：
+本地服务默认监听 `http://127.0.0.1:8792`：
 
 | 方法 | 路径 | 说明 |
 |---|---|---|
-| `GET` | `/api/health` | 健康检查（桌面端与守护进程心跳使用） |
-| `GET` | `/api/bootstrap` | 一次性加载配置、选题、剪辑工程、发布队列、复盘与环境体检 |
-| `GET` | `/api/cut/env` | 检测本机 `ffmpeg`、滤镜、`mlx_whisper`/`faster_whisper` 与独立剪辑 Agent 状态 |
-| `POST` | `/api/cut/{cut_id}/import-media` | 导入本地 `.mp4/.mov` 原片或 `.srt` 字幕并解析句级时间戳 |
-| `POST` | `/api/cut/{cut_id}/transcribe` | 后台启动本机离线语音转写 + 口误/停顿分析，返回 `job.id` |
-| `POST` | `/api/cut/{cut_id}/ai-plan` | 调用独立剪辑 Agent 挑原话 Hook 并排 Spec Table 动效镜头表 |
-| `POST` | `/api/cut/{cut_id}/render` | 后台执行一键粗剪渲染（两遍 `-16 LUFS` + ASS 字幕 + `faststart` + 自动落盘发布台） |
-| `GET` | `/api/cut/jobs/{job_id}` | 轮询后台剪辑任务状态与实时时间戳日志 |
-| `POST` | `/api/publish/from-project` | 扫描统一工程目录 `final/上传/` 并一键导入发布工作台 |
-| `POST` | `/api/publish/{ep_id}/fill` | 启动专用 Chrome CDP 自动填充指定平台草稿页（只填不发） |
-| `POST` | `/api/metrics/collect` | 通过专用 Chrome 采集各平台真实已发作品播放/互动并跨平台归并 |
-| `GET` | `/api/kb/tree` | 列出 Obsidian 根目录挂载文件夹与启用状态 |
+| `GET` | `/api/health` | 健康检查（含数据目录、Obsidian 与本地 AI 引擎探测） |
+| `GET` | `/api/bootstrap` | 一次性加载配置、KPI、流水线、SOP 状态、12 平台与全量复盘 |
+| `GET` | `/api/events` | **SSE Live Canvas 实时事件流**（MCP / API 写操作实时推送到前端） |
+| `GET` | `/api/workflow/status` | 获取当前唯一在制项、SOP 工位、每周 KPI、30 天触达与 `nextForAgent` 指令 |
+| `POST` | `/api/workflow/start` | 登记用户自己写好的选题与稿子，建立唯一在制 Item |
+| `POST` | `/api/workflow/ingest-video` | 接管录好的原片 → 转写 + 判口播/A-B roll + 前 3 秒 Hook 建议 + 6 动机标题 |
+| `POST` | `/api/workflow/decide` | 录入人类拍板（标题、Hook、`light/medium/heavy` 动效档位、封面想法） |
+| `POST` | `/api/workflow/produce` | 按拍板生成 3 比例封面 + 全平台中英文案/图文卡并推送面板预览 |
+| `POST` | `/api/workflow/prepare-publish` | 启动专用 Chrome 自动填好各启用平台表单，停在发布前等 Approve |
+| `GET` | `/api/pipeline` | 获取进行中流水线 + 统一回收站/已归档列表 |
+| `POST` | `/api/lifecycle/archive` | 归档已发作品进复盘，或移出放弃项进回收站 |
+| `POST` | `/api/lifecycle/purge` | 彻底清空回收站单条或全部（Clean Slate，绝不影响复盘真实作品数据） |
+| `GET/POST` | `/api/mcp/config` · `/api/mcp/install` | 获取 MCP 配置片段或一键写入 Antigravity / Claude Code / Codex |
+| `POST` | `/api/collect/followers` · `/api/collect/metrics` | 采集已启用平台真实粉丝与作品播放/留存数据 |
 
 ---
 
-## 技术栈与项目结构
-
-| 层级 | 技术 | 用途 |
-|---|---|---|
-| 后端运行时 | Python 3.11+ · FastAPI · Uvicorn · httpx | 本地 API 服务、后台剪辑任务队列、AI 引擎调度 |
-| 数据存储 | SQLite (`~/.park-studio/studio.db`) + YAML (`config.yaml`) | 选题、剪辑方案、发布状态、真实作品快照本地持久化 |
-| 本地音视频 | `mlx-whisper` / `faster-whisper` · `ffmpeg` (`loudnorm` + `libass`) | 零费用离线转写、自动删口误/停顿、响度统一与字幕烧录 |
-| 浏览器自动化 | 自研 MIT Chrome DevTools Protocol (`cdp.py`) | 隔离专用 Chrome 多平台填表与真实数据采集 |
-| 桌面端壳 | 原生 Swift + Apple `WKWebView` (`desktop/macos/`) | 106 KB 透明融合标题栏 macOS App，零 Electron 内存开销 |
+## 项目结构
 
 ```text
 park-studio/
 ├── src/park_studio/
-│   ├── app.py            # FastAPI 主路由与 SSE/轮询任务接口
-│   ├── ai.py             # 多后端 AI 引擎（Gemini API / agy / Claude / Codex / 独立剪辑 Agent）
-│   ├── cutter.py         # 双模式本地剪辑引擎 + CutJobManager 后台队列 + 自动落盘
-│   ├── videocut.py       # 停顿/重来/语气词分析与 ffmpeg 滤镜图 + ASS 字幕生成器
-│   ├── cdp.py            # 100% MIT 自研 Chrome DevTools Protocol 客户端
-│   ├── publisher.py      # 12 平台按需半自动填表器（Shadow DOM 穿透 + 严格回读门禁）
-│   ├── metrics.py        # 真实作品指标采集与跨平台单期归并
-│   ├── benchmarks.py     # 对标爆款库、3× 筛选与 3 层可配置 7 角度 AI 拆解
-│   ├── materials.py      # 2,656 款视觉素材库（图片 / 视频动效 / 做视频 / 视频案例）
+│   ├── app.py            # FastAPI 主路由（SSE / SOP / MCP / 剪辑 / 发布 / 复盘）
+│   ├── workflow.py       # 统一 SOP 状态机与 3 套声明式流程模板
+│   ├── mcp_server.py     # 标准 MCP Server（JSON-RPC 2.0 over stdio · 10 Tools + 一键安装）
+│   ├── events.py         # 线程安全 SSE Live Canvas 事件总线
+│   ├── daemon.py         # macOS launchd 开机后台常驻守护（继承 PATH 与环境变量）
+│   ├── ai.py             # 多后端 AI 引擎（Gemini API 自动重试 / agy / Claude / Codex / API）
+│   ├── cutter.py         # 双模式本地剪辑引擎 + 后台任务队列 + 自动落盘
+│   ├── covers.py         # 3 比例本地封面工坊 + 英文杂志图文卡生成
+│   ├── videocut.py       # 停顿/重来/语气词分析与 ffmpeg 滤镜图 + ASS 字幕
+│   ├── cdp.py            # 100% MIT 自研 Chrome DevTools Protocol 客户端 + Cookie 导出/导入
+│   ├── publisher.py      # 12 平台按需半自动填表器 + 6 动机标题 + 中英本地化
+│   ├── metrics.py        # 真实作品触达/留存采集、跨平台归并、每周 KPI 与 30 天触达计算
+│   ├── benchmarks.py     # 对标爆款库、贴链接抓字幕与 3 层 7 角度拆解
+│   ├── materials.py      # 2,656 款紧凑视觉素材库（含视频样片悬停预览）
 │   ├── vault.py          # Obsidian 只读扫描与知识库检索
-│   └── static/           # 原生零构建前端（Apple Liquid Glass 悬浮双栏工作台）
+│   └── static/           # 原生零构建前端（Apple Liquid Glass 悬浮双栏 + SSE 实时联动）
 ├── desktop/macos/        # 原生 Swift WKWebView 桌面壳源码
 ├── scripts/              # 安装脚本、DMG 打包脚本与 README 截图复现脚本
-├── docs/screenshots/     # 脱敏真实界面截图
-└── tests/                # 端到端自动化测试（18 项，含真实 ffmpeg 合成渲染与落盘）
+└── tests/                # 42 项端到端自动化测试
 ```
-
----
-
-## 配置
-
-所有个人配置存于 `~/.park-studio/config.yaml`（亦可在界面 `● 系统` 直接修改，无需手改文件）：
-
-| 配置项 / 环境变量 | 说明 | 必填 | 默认值 |
-|---|---|---|---|
-| `obsidianPath` | 本地 Obsidian 笔记库根目录（只读） | 否 | 空（未挂载） |
-| `projectRoot` | 统一视频工程根目录（剪完自动落盘目录） | 否 | `~/Movies/ParkStudio` |
-| `aiBackend` | 全局 AI 引擎：`gemini-api` \| `agy` \| `gemini` \| `claude` \| `codex` \| `api` | 否 | `gemini` |
-| `cutAgentBackend` | 剪辑台独立 Agent：`inherit`（跟随全局）或指定任意引擎 / `custom` | 否 | `inherit` |
-| `transcribeEngine` | 本机离线语音转写：`mlx-whisper` \| `faster-whisper` | 否 | `mlx-whisper` |
-| `GOOGLE_API_KEY` / `GEMINI_API_KEY` | 使用 `gemini-api` 时的环境变量 | 仅选 `gemini-api` 时 | 无 |
-| `PARK_STUDIO_DATA` | 覆盖本地数据目录路径（测试/多实例隔离用） | 否 | `~/.park-studio` |
 
 ---
 
 ## 验证与测试
 
-仓库自带 [18 项端到端测试](tests/)（覆盖 Obsidian 路径穿越防护、多 AI 引擎回退、12 平台按需引导、3 层可配 7 角度拆解、2,656 素材库分页、MP4 `faststart` 校验、统一工程目录导入、跨平台作品归并，以及用 `ffmpeg` 生成真实 3 秒视频完成 `-16 LUFS` 渲染 + ASS 字幕烧录 + 自动落盘发布台）：
+仓库自带 **[42 项端到端测试](tests/)**（覆盖 MCP JSON-RPC 2.0 协议与安全安装、完整 SOP 状态机与 SSE 广播、每周 KPI 与 30 天触达计算、回收站清空与重启不复活保护、小红书时间解析、AI 重试、2,656 素材库预览解析、12 平台按需引导、3 比例封面、跨平台归并及真实 `ffmpeg` 合成渲染）：
 
 ```bash
 PYTHONPATH=src python3 -m pytest -v
-# tests/test_step1.py   4 passed
-# tests/test_step2.py   3 passed
-# tests/test_step3.py  11 passed
-# ==================== 18 passed ====================
+# ==================== 42 passed ====================
 ```
 
 ---
 
 ## For AI Agents
 
-本节面向需要将 Park Studio 作为本地内容生产后端调用的 AI Agent。
+Park Studio 原生支持 **MCP（Model Context Protocol）**，推荐外部 Agent 优先通过 MCP 接入，而不是手拼 HTTP 请求：
+
+```json
+{
+  "mcpServers": {
+    "park-studio": {
+      "command": "python3",
+      "args": ["-m", "park_studio.mcp_server"],
+      "env": {
+        "PARK_STUDIO_URL": "http://127.0.0.1:8792"
+      }
+    }
+  }
+}
+```
 
 ### Capability Contract
 
 ```yaml
 name: park-studio
-version: 0.3.0
-capability:
-  summary: Local Creator OS uniting Obsidian intel, configurable 7-angle benchmark teardown, dual-mode video rough-cut/motion planning, 12-platform opt-in CDP draft auto-fill, and real cross-platform analytics.
-  in: Read-only Obsidian vault + benchmark teardown notes + local raw video (.mp4/.mov) or .srt + local AI CLI/API
-  out: Structured scripts + standardized episode folder (final/上传/) + -16 LUFS faststart MP4 + pre-filled platform drafts with pre-submit screenshots + SQLite real metrics
-  fail:
-    - "ffmpeg or mlx-whisper missing -> /api/cut/env reports ready=false with exact install hints"
-    - "platform session expired -> CDP publisher aborts fill and marks platform re-login required"
-    - "local gemini-cli unavailable -> automatic fallback to agy or GEMINI_API_KEY when set"
-    - "no live works collected -> analytics returns hasLiveWorks=false without fabricated demo numbers"
-  adapters: [gemini-api, agy, gemini, claude, codex, openai-api, mlx-whisper, faster-whisper, chrome-cdp]
+version: 0.6.0
+protocol: mcp-stdio-jsonrpc-2.0 + http-rest + sse
 api_base_url: http://127.0.0.1:8792
-endpoints:
-  - path: /api/cut/env
-    method: GET
-    description: Inspect local ffmpeg, whisper engine, and independent cut Agent readiness
-  - path: /api/cut/{cut_id}/import-media
-    method: POST
-    description: Bind local .mp4/.mov and optional .srt into a cut project
-    body:
-      content_type: application/json
-      schema:
-        title: string
-        video_path: string
-        srt_path: string
-        mode: "rough | motion"
-  - path: /api/cut/{cut_id}/transcribe
-    method: POST
-    description: Start background local whisper transcription and retake/pause analysis
-  - path: /api/cut/{cut_id}/render
-    method: POST
-    description: Start background 2-pass -16 LUFS rough cut render and auto-land into publish workbench
-  - path: /api/publish/{ep_id}/fill
-    method: POST
-    description: Auto-fill specified platform draft page via isolated Chrome CDP (fill-only guard)
-install_command: bash scripts/install.sh
+live_events: GET /api/events
+capability:
+  summary: Agent-First Local Creator OS uniting Weekly KPI & 30d Reach Tracking, SOP State Machine (3 templates), Dual-Mode Local Video Cutting, 3-Ratio Covers & ZH->EN Localization, 12-Platform Opt-In CDP Draft Auto-Fill, and Real Cross-Platform Analytics.
+  human_boundaries:
+    - "NEVER invent topics or write first-draft scripts for the creator — script & shooting belong to the human."
+    - "Motion intensity is chosen only as light / medium / heavy — never ask the human to pick per-shot effects."
+    - "Always provide 6 motive-based title candidates for the human to pick 1 (or write their own) and ask for 1-sentence cover_input."
+    - "Always stop before final publish — every platform requires human approval."
+  mcp_tools:
+    - studio_get_status
+    - studio_list_workflows
+    - studio_start_item
+    - studio_ingest_video
+    - studio_apply_decisions
+    - studio_produce_package
+    - studio_prepare_publish
+    - studio_mark_published
+    - studio_archive_item
+    - studio_collect_metrics
+install_command: bash scripts/install.sh && park-studio mcp install antigravity
 start_command: PYTHONPATH=src python3 -m park_studio.server serve --host 127.0.0.1 --port 8792
 health_check: GET /api/health
-```
-
-### Agent 调用示例
-
-```python
-import time
-import httpx
-
-base = "http://127.0.0.1:8792"
-client = httpx.Client(base_url=base, trust_env=False, timeout=30.0)
-
-# 1. 导入本机原片并启动 mlx-whisper 离线转写
-client.post("/api/cut/1/import-media", json={
-    "title": "开源本地内容中控实测",
-    "video_path": "/path/to/raw.mp4",
-    "mode": "rough",
-}).raise_for_status()
-
-job_id = client.post("/api/cut/1/transcribe", json={"lang": "zh"}).json()["job"]["id"]
-while True:
-    st = client.get(f"/api/cut/jobs/{job_id}").json()
-    if st["state"] in ("done", "failed"):
-        break
-    time.sleep(2)
-
-# 2. 一键渲染 -16 LUFS 成片并自动落盘至发布工作台
-render_job = client.post("/api/cut/1/render", json={"mode": "rough", "burn_subs": True}).json()["job"]["id"]
-print("render job:", render_job)
 ```
 
 ---
@@ -364,6 +330,6 @@ print("render job:", render_job)
 
 <div align="center">
 
-*选题 · 粗剪 · 填表 · 复盘 — 数据留在自己硬盘，把时间留给表达本身。*
+*写稿与表达归你，后期、包装、多平台分发与触达追踪交给本地 Agent — 数据 100% 留在自己的硬盘。*
 
 </div>
