@@ -1185,7 +1185,9 @@
     PS.S.script.id = t.id;
     PS.S.script.title = t.title || '';
     PS.S.script.body = t.body || '';
-    PS.S.script.audit = t.audit?.revised ? t.audit : { value: '', resonate: '', pace: '', revised: '' };
+    PS.S.script.audit = (t.audit && Array.isArray(t.audit.revised))
+      ? t.audit
+      : { value: '', resonance: '', rhythm: '', revised: [] };
     PS.S.cutProject.hooks = Array.isArray(t.hooks) ? [...t.hooks] : [];
     PS.S.cutProject.pickedHook = Number(t.picked_hook || 0);
     PS.save();
@@ -1212,17 +1214,16 @@
         <div class="acts">
           <button class="btn" id="aiHooksBtn">${PS.icon('spark', 'sm')}用本机 AI 重写钩子</button>
           <button class="btn" id="openSaid">插入「我说过的话」</button>
-          <a class="btn primary" href="#audit">去审稿 ›</a>
         </div>
       </div>
 
       <div class="card stack">
         <b style="font-size:14px">① 挑一个开头钩子（单选）</b>
         <div class="stack tight">
-          ${cp.hooks.map((h, i) => `<label class="hook-opt ${cp.pickedHook === i ? 'on' : ''}">
+          ${(cp.hooks || []).length ? cp.hooks.map((h, i) => `<label class="hook-opt ${cp.pickedHook === i ? 'on' : ''}">
             <input type="radio" name="hk" value="${i}" ${cp.pickedHook === i ? 'checked' : ''}>
             <span style="font-size:13.5px">${PS.esc(h)}</span>
-          </label>`).join('')}
+          </label>`).join('') : '<div class="sub" style="font-size:12.5px">还没有开头钩子，点右上角「用本机 AI 重写钩子」一键生成 4 条。</div>'}
         </div>
       </div>
 
@@ -1233,22 +1234,17 @@
           <button class="btn s" id="aiDraftBtn">${PS.icon('spark', 'sm')}AI 一键扩写口播初稿</button>
           <button class="link-muted" id="openPrompter">打开提词器</button>
         </div>
-        <input type="text" id="scTitle" value="${PS.esc(sc.title)}" style="font-weight:700">
-        <textarea class="script-ed" id="scBody">${PS.esc(sc.body)}</textarea>
+        <input type="text" id="scTitle" value="${PS.esc(sc.title)}" style="font-weight:700" placeholder="输入本期选题标题…">
+        <textarea class="script-ed" id="scBody" placeholder="在这里写口播正文，或点上方「AI 一键扩写口播初稿」自动生成…">${PS.esc(sc.body)}</textarea>
         <div class="row">
           <button class="btn" id="saveSc">保存草稿</button>
           <span class="grow"></span>
-          <a class="btn primary" href="#audit">去审稿（三路诊断） ›</a>
+          <button class="btn primary" id="goAuditBtn">去审稿（三路诊断） ›</button>
         </div>
       </div>
     `, 'narrow');
 
-    main.querySelectorAll('input[name="hk"]').forEach(r => r.onchange = () => {
-      cp.pickedHook = +r.value;
-      PS.save();
-      PS.pages.write();
-    });
-    main.querySelector('#saveSc').onclick = async () => {
+    const persistDraft = async (silent = false) => {
       sc.title = main.querySelector('#scTitle').value.trim();
       sc.body = main.querySelector('#scBody').value;
       if (PS.S.activeTopicId) {
@@ -1257,7 +1253,18 @@
         await PS.api('PATCH', `/api/topics/${PS.S.activeTopicId}`, { title: sc.title, body: sc.body, picked_hook: cp.pickedHook }).catch(() => {});
       }
       PS.save();
-      PS.toast('草稿已写入本地 SQLite', 'good');
+      if (!silent) PS.toast('草稿已写入本地 SQLite', 'good');
+    };
+
+    main.querySelectorAll('input[name="hk"]').forEach(r => r.onchange = () => {
+      cp.pickedHook = +r.value;
+      PS.save();
+      PS.pages.write();
+    });
+    main.querySelector('#saveSc').onclick = () => persistDraft(false);
+    main.querySelector('#goAuditBtn').onclick = async () => {
+      await persistDraft(true);
+      location.hash = '#audit';
     };
     main.querySelector('#aiDraftBtn')?.addEventListener('click', async e => {
       const btn = e.currentTarget;
@@ -1326,34 +1333,54 @@
   };
 
   PS.pages.audit = function () {
-    const au = PS.S.script.audit;
+    const sc = PS.S.script || { title: '', body: '', audit: {} };
+    const au = (sc.audit && typeof sc.audit === 'object') ? sc.audit : {};
+    const revised = Array.isArray(au.revised) ? au.revised : [];
+    const valTxt = au.value || '';
+    const resTxt = au.resonance || au.resonate || '';
+    const rhyTxt = au.rhythm || au.pace || '';
+    const hasAudit = Boolean(revised.length || valTxt || resTxt || rhyTxt);
+    const chars = (sc.body || '').replace(/\s/g, '').length;
     const tagCls = { '新': 'tag-new', '改': 'tag-edit', '待填': 'tag-todo' };
+
     const main = PS.shell('audit', [['选题工作台', '#source'], ['选题池', '#pool'], ['审稿 · 改写', '#audit']], `
       <div class="ph">
         <div>
           <h1>改写 · 审稿单</h1>
-          <p>这一步用的方法：三路并行诊断（价值 · 共鸣 · 节奏 dbs-script-flow）</p>
+          <p>三路并行诊断（价值 · 共鸣 · 节奏） · 当前稿件：<b>${PS.esc(sc.title || '未命名选题')}</b>（${chars} 字）</p>
         </div>
         <div class="acts">
-          <button class="btn" id="runAiAudit">${PS.icon('spark', 'sm')}本机 AI 重审</button>
+          <button class="btn ${hasAudit ? '' : 'primary'}" id="runAiAudit">${PS.icon('spark', 'sm')}${hasAudit ? '本机 AI 重审' : '开始三路诊断'}</button>
           <a class="btn" href="#write">自己改</a>
-          <button class="btn primary" id="acceptAll">一键接受</button>
+          ${revised.length ? '<button class="btn primary" id="acceptAll">一键接受改写</button>' : ''}
         </div>
       </div>
 
-      <div class="card stack tight">
-        <div class="callout-warm">
-          <b>价值：</b>${PS.esc(au.value)}<br>
-          <b>共鸣：</b>${PS.esc(au.resonance)}<br>
-          <b>节奏：</b>${PS.esc(au.rhythm)}
+      ${hasAudit ? `
+        <div class="card stack tight">
+          <div class="callout-warm">
+            <b>价值：</b>${PS.esc(valTxt || '–')}<br>
+            <b>共鸣：</b>${PS.esc(resTxt || '–')}<br>
+            <b>节奏：</b>${PS.esc(rhyTxt || '–')}
+          </div>
         </div>
-      </div>
 
-      <div class="card stack">
-        ${au.revised.map(p => `<div style="line-height:1.85;font-size:14.5px;padding:8px 12px;border-radius:8px;background:${p.tag === '待填' ? 'var(--hot-soft)' : 'transparent'}">
-          ${p.tag !== '留' ? `<span class="${tagCls[p.tag]}">【${p.tag}】</span>` : ''}${PS.esc(p.text)}
-        </div>`).join('')}
-      </div>
+        <div class="card stack">
+          ${revised.length ? revised.map(p => `<div style="line-height:1.85;font-size:14.5px;padding:8px 12px;border-radius:8px;background:${p.tag === '待填' ? 'var(--hot-soft)' : 'transparent'}">
+            ${p.tag && p.tag !== '留' ? `<span class="${tagCls[p.tag] || ''}">【${PS.esc(p.tag)}】</span>` : ''}${PS.esc(p.text || '')}
+          </div>`).join('') : '<div class="sub">本次审稿未返回逐段改写建议，点右上角「本机 AI 重审」再试。</div>'}
+        </div>
+      ` : `
+        <div class="card stack" style="padding:26px 24px">
+          <b style="font-size:15.5px">这篇口播稿还没跑过三路诊断</b>
+          <p class="sub m0" style="line-height:1.6">AI 会从「价值密度 / 情绪共鸣 / 口语节奏」三条线同时挑毛病，并标出每一段是【留】、【改】、【新】还是【待填】。</p>
+          ${sc.body ? `<div style="padding:12px 14px;border-radius:10px;background:var(--sunk);font-size:13px;max-height:180px;overflow:auto;white-space:pre-wrap;line-height:1.6">${PS.esc(sc.body.slice(0, 600))}${sc.body.length > 600 ? '…' : ''}</div>` : '<div class="callout-warm">正文还是空的，建议先回「写稿」用 AI 扩写初稿，或者直接贴入你的口播文字后再来审稿。</div>'}
+          <div class="row" style="gap:8px;margin-top:4px">
+            <button class="btn primary" id="runAiAuditEmpty">${PS.icon('spark', 'sm')}立即运行三路并行诊断</button>
+            <a class="btn" href="#write">回写稿页补充正文</a>
+          </div>
+        </div>
+      `}
 
       <div class="row">
         <a class="link-muted" href="#write">‹ 回到骨架</a>
@@ -1362,26 +1389,52 @@
       </div>
     `, 'narrow');
 
-    main.querySelector('#runAiAudit')?.addEventListener('click', async e => {
-      const btn = e.currentTarget; btn.disabled = true; btn.textContent = '三路诊断中…';
+    const triggerAudit = async btn => {
+      if (!(sc.body || '').trim() && !(sc.title || '').trim()) {
+        return PS.toast('请先填写标题或口播正文再审稿', 'warn');
+      }
+      const old = btn.innerHTML;
+      btn.disabled = true; btn.textContent = '三路诊断中…';
       try {
-        const res = await PS.api('POST', '/api/ai/audit', { topic_id: PS.S.activeTopicId, title: PS.S.script.title, body: PS.S.script.body });
-        if (res.audit) { PS.S.script.audit = res.audit; PS.save(); PS.toast(`本机 ${res.backend}/${res.model} 三路审稿完成`, 'good'); PS.pages.audit(); }
-      } catch (err) { PS.toast(err.message, 'warn'); btn.disabled = false; btn.textContent = '本机 AI 重审'; }
-    });
-    main.querySelector('#acceptAll').onclick = async () => {
-      PS.S.script.body = au.revised.map(p => p.text).join('\n\n');
-      if (PS.S.activeTopicId) await PS.api('PATCH', `/api/topics/${PS.S.activeTopicId}`, { body: PS.S.script.body }).catch(() => {});
-      PS.save();
-      PS.toast('已采用改写版本并写入 SQLite', 'good');
+        const res = await PS.api('POST', '/api/ai/audit', { topic_id: PS.S.activeTopicId, title: sc.title, body: sc.body });
+        if (res.audit) {
+          PS.S.script.audit = res.audit;
+          const curT = PS.S.topics.find(x => x.id === PS.S.activeTopicId);
+          if (curT) curT.audit = res.audit;
+          PS.save();
+          PS.toast(`本机 ${res.backend}/${res.model} 三路审稿完成 ✓`, 'good');
+          PS.pages.audit();
+        }
+      } catch (err) {
+        PS.toast(err.message || '三路审稿失败', 'warn');
+        btn.disabled = false; btn.innerHTML = old;
+      }
     };
-    main.querySelector('#finalizeBtn').onclick = async () => {
-      const ep42 = PS.S.episodes.find(e => e.episode === 42);
-      if (ep42) ep42.finalAt = '今天';
-      if (PS.S.activeTopicId) await PS.api('PATCH', `/api/topics/${PS.S.activeTopicId}`, { body: PS.S.script.body, finalize: true }).catch(() => {});
+    main.querySelector('#runAiAudit')?.addEventListener('click', e => triggerAudit(e.currentTarget));
+    main.querySelector('#runAiAuditEmpty')?.addEventListener('click', e => triggerAudit(e.currentTarget));
+    main.querySelector('#acceptAll')?.addEventListener('click', async () => {
+      if (!revised.length) return PS.toast('请先运行三路诊断生成改写稿', 'warn');
+      PS.S.script.body = revised.map(p => p.text || '').filter(Boolean).join('\n\n');
+      if (PS.S.activeTopicId) {
+        const curT = PS.S.topics.find(x => x.id === PS.S.activeTopicId);
+        if (curT) curT.body = PS.S.script.body;
+        await PS.api('PATCH', `/api/topics/${PS.S.activeTopicId}`, { body: PS.S.script.body }).catch(() => {});
+      }
       PS.save();
-      PS.toast('稿子已定稿并落盘！正在进入剪辑台', 'good');
-      location.hash = '#done/105';
+      PS.toast('已采用改写版本并写入 SQLite ✓', 'good');
+      location.hash = '#write';
+    });
+    main.querySelector('#finalizeBtn').onclick = async () => {
+      if (PS.S.activeTopicId) {
+        await PS.api('PATCH', `/api/topics/${PS.S.activeTopicId}`, { title: sc.title, body: sc.body, finalize: true }).catch(() => {});
+      }
+      if (PS.S.cutProject && sc.title) {
+        PS.S.cutProject.title = sc.title;
+        if (PS.S.cutProject.id) await PS.api('PATCH', `/api/cut/${PS.S.cutProject.id}`, { title: sc.title }).catch(() => {});
+      }
+      PS.save();
+      PS.toast('稿子已定稿并落盘！正在进入剪辑台 ✓', 'good');
+      location.hash = '#cut';
     };
   };
 

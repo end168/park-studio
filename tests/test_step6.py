@@ -191,3 +191,30 @@ def test_v051_xhs_note_timestamp_decoder() -> None:
     assert metrics.parse_xhs_note_ts("anything", fallback_ts=1792412577000) == 1792412577
 
 
+def test_v051_ai_http_retry_and_clean_error(monkeypatch) -> None:
+    """Gemini/可选 API 遇到偶发 SSL/代理 ConnectError 自动重试，耗尽后转为友好 AIError 而非 500。"""
+    import httpx
+    from park_studio import ai
+
+    calls = {"n": 0}
+
+    class _FakeResp:
+        status_code = 200
+        text = "ok"
+
+        def json(self):
+            return {"candidates": [{"content": {"parts": [{"text": "初稿内容"}]}}]}
+
+    def flaky_post(*args, **kwargs):
+        calls["n"] += 1
+        if calls["n"] == 1:
+            raise httpx.ConnectError("[SSL: UNEXPECTED_EOF_WHILE_READING]")
+        return _FakeResp()
+
+    monkeypatch.setattr(httpx, "post", flaky_post)
+    r = ai._run_gemini_api("hello", model="gemini-2.5-flash", cfg={"geminiApiKey": "test-key"}, timeout=10)
+    assert r["text"] == "初稿内容"
+    assert calls["n"] == 2
+
+
+

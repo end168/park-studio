@@ -216,6 +216,38 @@ def run_prompt(
     raise AIError(f"不支持的 AI 后端：{backend}")
 
 
+def _post_json_with_retry(
+    url: str,
+    *,
+    params: dict[str, Any] | None = None,
+    headers: dict[str, str] | None = None,
+    payload: dict[str, Any],
+    timeout: int,
+    label: str,
+) -> httpx.Response:
+    import time
+
+    last_exc: Exception | None = None
+    for attempt in range(3):
+        try:
+            return httpx.post(
+                url,
+                params=params,
+                headers=headers,
+                json=payload,
+                timeout=timeout,
+            )
+        except httpx.TransportError as exc:
+            last_exc = exc
+            if attempt < 2:
+                time.sleep(0.8 * (attempt + 1))
+                continue
+            raise AIError(
+                f"{label} 网络连接失败（{type(exc).__name__}: {str(exc)[:140]}）。请检查代理是否稳定后重试，或在「系统 → 全局 Agent」切换其他引擎。"
+            ) from exc
+    raise AIError(f"{label} 请求失败：{last_exc}")
+
+
 def _run_gemini_api(prompt: str, *, model: str = "", cfg: dict[str, Any], timeout: int) -> dict[str, Any]:
     key = str(cfg.get("geminiApiKey") or os.environ.get("GEMINI_API_KEY") or os.environ.get("GOOGLE_API_KEY") or cfg.get("apiKey") or "").strip()
     if not key:
@@ -224,21 +256,23 @@ def _run_gemini_api(prompt: str, *, model: str = "", cfg: dict[str, Any], timeou
     if not m or m.lower() in ("neon", "default", "default (fallback)") or not m.lower().startswith("gemini"):
         m = "gemini-2.5-flash"
     url = f"https://generativelanguage.googleapis.com/v1beta/models/{m}:generateContent"
-    resp = httpx.post(
+    resp = _post_json_with_retry(
         url,
         params={"key": key},
         headers={"Content-Type": "application/json"},
-        json={"contents": [{"parts": [{"text": prompt}]}]},
+        payload={"contents": [{"parts": [{"text": prompt}]}]},
         timeout=timeout,
+        label="Gemini API",
     )
     if resp.status_code == 404 and m != "gemini-2.5-flash":
         m = "gemini-2.5-flash"
-        resp = httpx.post(
+        resp = _post_json_with_retry(
             f"https://generativelanguage.googleapis.com/v1beta/models/{m}:generateContent",
             params={"key": key},
             headers={"Content-Type": "application/json"},
-            json={"contents": [{"parts": [{"text": prompt}]}]},
+            payload={"contents": [{"parts": [{"text": prompt}]}]},
             timeout=timeout,
+            label="Gemini API",
         )
     if resp.status_code >= 400:
         raise AIError(f"Gemini API 返回 {resp.status_code}：{resp.text[:220]}")
@@ -257,11 +291,12 @@ def _run_api(prompt: str, *, cfg: dict[str, Any], timeout: int) -> dict[str, Any
     if not key:
         raise AIError("选择了可选 API 模式但未填写 API Key（请在「系统 → 全局 Agent」填写 API Key，或切回本机 Gemini / Antigravity / Claude / Codex）")
     model = str(cfg.get("apiModel") or "deepseek-chat")
-    resp = httpx.post(
+    resp = _post_json_with_retry(
         f"{base}/chat/completions",
         headers={"Authorization": f"Bearer {key}", "Content-Type": "application/json"},
-        json={"model": model, "messages": [{"role": "user", "content": prompt}]},
+        payload={"model": model, "messages": [{"role": "user", "content": prompt}]},
         timeout=timeout,
+        label="可选 API",
     )
     if resp.status_code >= 400:
         raise AIError(f"API 返回 {resp.status_code}：{resp.text[:200]}")
