@@ -182,3 +182,12 @@ def test_v051_materials_make_previews_resolution(tmp_path: Path, monkeypatch) ->
     bad = client.get("/api/materials/asset?folder=make-previews&file=../secret.txt")
     assert bad.status_code == 404
 
+
+def test_v051_xhs_note_timestamp_decoder() -> None:
+    """小红书 24 位十六进制笔记 ID 自动还原发布时间。"""
+    ts = metrics.parse_xhs_note_ts("6ad60ba10000000027014cc9")
+    assert metrics._ts_to_day(ts) == "2026-10-19"
+    assert metrics.parse_xhs_note_ts("invalid-id") == 0
+    assert metrics.parse_xhs_note_ts("anything", fallback_ts=1792412577000) == 1792412577
+
+

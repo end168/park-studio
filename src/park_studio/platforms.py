@@ -469,11 +469,23 @@ async def _collect_follower_one(client: cdp.CDPClient, pid: str) -> dict[str, An
                     break
 
         elif pid == "wechat":
+            # 公众号首页打开后会从 mp.weixin.qq.com 重定向到带 token= 的后台，再异步渲染「总用户数」卡片
+            txt = ""
+            total = None
+            for _ in range(8):
+                href = str(await client.evaluate(sid, "location.href") or "").lower()
+                txt = str(await client.evaluate(sid, "document.body ? document.body.innerText : ''") or "")
+                if "token=" in href:
+                    m = re.search(r"(?:总用户数|总关注人数)\s*\n?\s*([\d,.万]+)", txt)
+                    if m:
+                        total = parse_cn_num(m.group(1))
+                        if total is not None:
+                            break
+                elif "扫码" in txt or "请使用微信扫描二维码" in txt or "账号密码登录" in txt:
+                    return {"status": "not_logged_in", "reading": None, "error": "公众号未登录（需微信扫码登录）"}
+                await asyncio.sleep(1.2)
             if "token=" not in href:
                 return {"status": "not_logged_in", "reading": None, "error": "公众号未登录（需微信扫码登录）"}
-            txt = str(await client.evaluate(sid, "document.body ? document.body.innerText : ''") or "")
-            m = re.search(r"(?:总用户数|总关注人数)\s*\n?\s*([\d,.万]+)", txt)
-            total = parse_cn_num(m.group(1)) if m else None
             if total is not None:
                 reading = {"total": total, "history": []}
 

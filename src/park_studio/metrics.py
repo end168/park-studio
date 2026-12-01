@@ -452,59 +452,125 @@ async def _collect_youtube(client: cdp.CDPClient) -> list[dict[str, Any]]:
     return items
 
 
-async def _collect_xhs(client: cdp.CDPClient) -> list[dict[str, Any]]:
-    items: list[dict[str, Any]] = []
+def parse_xhs_note_ts(note_id: str, fallback_ts: int = 0) -> int:
+    """小红书 24 位十六进制笔记 ID 前 8 位即发布 Unix 秒级时间戳。"""
+    if fallback_ts and fallback_ts > 0:
+        return fallback_ts // 1000 if fallback_ts > 10**12 else int(fallback_ts)
+    nid = str(note_id or "").strip()
+    if re.fullmatch(r"[0-9a-fA-F]{24}", nid):
+        try:
+            ts = int(nid[:8], 16)
+            if 1_514_764_800 <= ts <= 2_051_222_400:
+                return ts
+        except Exception:
+            pass
+    return 0
 
-    async def fn(sid: str, _tid: str) -> None:
-        for _ in range(6):
-            href = str(await client.evaluate(sid, "location.href") or "")
-            if "xiaohongshu.com" in href:
+
+async def _collect_xhs(client: cdp.CDPClient) -> list[dict[str, Any]]:
+    """采集小红书已发布笔记：先通过创作者后台读取当前登录 userId，再从登录态个人主页提取真实公开笔记列表。"""
+    items: list[dict[str, Any]] = []
+    seen: set[str] = set()
+    user_id_holder: list[str] = []
+
+    async def get_uid(sid: str, _tid: str) -> None:
+        if not await _wait_origin(client, sid, "xiaohongshu.com", timeout_s=10.0):
+            return
+        await asyncio.sleep(1.2)
+        href = str(await client.evaluate(sid, "location.href") or "").lower()
+        if "login" in href:
+            return
+        info = await client.evaluate(
+            sid,
+            "fetch('/api/galaxy/user/info',{credentials:'include'}).then(r=>r.json()).catch(()=>null)",
+        )
+        uid = str(((info or {}).get("data") or {}).get("userId") or "").strip()
+        if uid:
+            user_id_holder.append(uid)
+
+    await client.with_tab("https://creator.xiaohongshu.com/statistics/data-analysis", get_uid, wait_s=0.0)
+    if not user_id_holder:
+        return items
+
+    uid = user_id_holder[0]
+
+    async def grab_profile(sid: str, _tid: str) -> None:
+        if not await _wait_origin(client, sid, "xiaohongshu.com", timeout_s=10.0):
+            return
+        for _ in range(10):
+            cnt = await client.evaluate(sid, "document.querySelectorAll('section.note-item').length")
+            if cnt and int(cnt) > 0:
                 break
             await asyncio.sleep(1.0)
-        href = str(await client.evaluate(sid, "location.href") or "")
-        if "xiaohongshu.com" not in href:
-            return
-        await asyncio.sleep(2.0)
-        data = await client.evaluate(
+        await asyncio.sleep(1.0)
+        rows = await client.evaluate(
             sid,
-            """(async () => {
-              for (const u of [
-                '/api/galaxy/creator/note/user/posted?tab=0&page=0',
-                '/api/galaxy/creator/datacenter/note/analyze/list?page_num=1&page_size=20&type=0&time=90'
-              ]) {
-                try {
-                  const r = await fetch(u, {credentials:'include', signal: AbortSignal.timeout(4000)}).then(x=>x.json());
-                  const list = r?.data?.notes || r?.data?.note_infos || r?.data?.list || [];
-                  if (list.length) return list;
-                } catch(e) {}
+            """(() => {
+              const out = [];
+              const domCards = Array.from(document.querySelectorAll('section.note-item'));
+              const privateIds = new Set();
+              const domMap = new Map();
+              for (const sec of domCards) {
+                const txt = sec.innerText || '';
+                const href = sec.querySelector('a.cover, a[href*="/explore/"], a[href*="/user/profile/"]')?.href || '';
+                const m = href.match(/\\/(?:explore|user\\/profile\\/[^/]+)\\/([0-9a-fA-F]{24})/);
+                const nid = m ? m[1] : '';
+                if (!nid) continue;
+                if (txt.includes('仅自己可见')) {
+                  privateIds.add(nid);
+                  continue;
+                }
+                domMap.set(nid, {
+                  id: nid,
+                  title: (sec.querySelector('.title, .footer .title, a.title')?.innerText || '').trim(),
+                  likes: (sec.querySelector('.like-wrapper .count, .count')?.innerText || '').trim(),
+                });
               }
-              return [];
+              const rawState = window.__INITIAL_STATE__?.user?.notes?._rawValue || window.__INITIAL_STATE__?.user?.notes || [];
+              const flat = Array.isArray(rawState) ? rawState.flat() : [];
+              for (const n of flat) {
+                const nid = String(n?.id || n?.noteId || '').trim();
+                if (!nid || privateIds.has(nid)) continue;
+                const card = n?.noteCard || n || {};
+                const interact = card.interactInfo || {};
+                const domFallback = domMap.get(nid) || {};
+                out.push({
+                  id: nid,
+                  title: card.displayTitle || card.title || domFallback.title || '',
+                  likes: interact.likedCount ?? domFallback.likes ?? 0,
+                  type: card.type || '',
+                });
+                domMap.delete(nid);
+              }
+              for (const v of domMap.values()) {
+                out.push({ id: v.id, title: v.title, likes: v.likes, type: '' });
+              }
+              return out;
             })()""",
         )
-        for n in data or []:
-            nid = str(n.get("id") or n.get("note_id") or "").strip()
-            if not nid:
+        for n in rows or []:
+            nid = str(n.get("id") or "").strip()
+            if not nid or nid in seen:
                 continue
-            ts = int(n.get("time") or n.get("post_time") or 0)
-            if ts > 10**12:
-                ts //= 1000
+            seen.add(nid)
+            ts = parse_xhs_note_ts(nid)
             items.append({
                 "platform": "xhs",
                 "work_id": nid,
-                "title": _clean_title(n.get("display_title") or n.get("title") or ""),
+                "title": _clean_title(n.get("title") or ""),
                 "url": f"https://www.xiaohongshu.com/explore/{nid}",
                 "published_at": _ts_to_day(ts),
                 "published_ts": ts,
-                "duration_sec": int(n.get("duration") or 0),
-                "views": int(n.get("view_count") or n.get("read_count") or n.get("imp_count") or 0),
-                "likes": int(n.get("likes") or n.get("like_count") or 0),
-                "comments": int(n.get("comments_count") or n.get("comment_count") or 0),
-                "favorites": int(n.get("collected_count") or n.get("fav_count") or 0),
-                "shares": int(n.get("shared_count") or n.get("share_count") or 0),
-                "raw": {},
+                "duration_sec": 0,
+                "views": 0,
+                "likes": _parse_count(n.get("likes") or 0),
+                "comments": 0,
+                "favorites": 0,
+                "shares": 0,
+                "raw": {"source": "xhs_profile", "note_type": str(n.get("type") or "")},
             })
 
-    await client.with_tab("https://creator.xiaohongshu.com/new/note-manager", fn, wait_s=0.0)
+    await client.with_tab(f"https://www.xiaohongshu.com/user/profile/{uid}", grab_profile, wait_s=0.0, active=True)
     return items
 
 
