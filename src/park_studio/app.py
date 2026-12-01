@@ -7,11 +7,11 @@ from pathlib import Path
 from typing import Any
 
 from fastapi import FastAPI, HTTPException
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
-from . import ai, benchmarks, cdp, config, covers, cutter, daemon, dailies, db, deps, materials, metrics, platforms, projects, publisher, studiopos, vault
+from . import ai, benchmarks, cdp, config, covers, cutter, daemon, dailies, db, deps, events, materials, metrics, mcp_server, platforms, projects, publisher, studiopos, vault, workflow
 
 STATIC_DIR = Path(__file__).resolve().parent / "static"
 
@@ -279,6 +279,45 @@ class LifecyclePurgeReq(BaseModel):
     all: bool = False
 
 
+class WorkflowStartReq(BaseModel):
+    title: str
+    workflow: str = "talk_video"
+    script: str = ""
+
+
+class WorkflowIngestReq(BaseModel):
+    video_path: str
+    title: str = ""
+    workflow: str = ""
+    skip_transcribe: bool = False
+
+
+class WorkflowDecideReq(BaseModel):
+    title: str = ""
+    title_index: int | None = None
+    hook_approved: str = ""
+    motion_level: str = "medium"
+    cover_input: str = ""
+
+
+class WorkflowProduceReq(BaseModel):
+    burn_subs: bool = True
+    generate_covers: bool = True
+    localize_copy: bool = True
+
+
+class WorkflowPreparePublishReq(BaseModel):
+    platforms: list[str] | None = None
+
+
+class WorkflowClearReq(BaseModel):
+    action: str = "done"
+
+
+class McpInstallReq(BaseModel):
+    target: str = "antigravity"
+
+
 def _row_topic(r) -> dict[str, Any]:
     return {
         "id": r["id"],
@@ -455,6 +494,8 @@ def create_app(db_file: Path | None = None) -> FastAPI:
             "deps": deps.check_all_deps(),
             "lifecycle": _build_lifecycle(cfg),
             "pipeline": _build_pipeline(cfg),
+            "workflowItem": workflow.load_active_item(conn),
+            "workflows": workflow.list_workflows(),
         }
 
     def _build_lifecycle(cfg: dict[str, Any] | None = None) -> list[dict[str, Any]]:
@@ -695,6 +736,14 @@ def create_app(db_file: Path | None = None) -> FastAPI:
             db.log_event(conn, "剪辑", "生命周期", "移入回收站并清空剪辑台", ctitle[:24] or f"cut:{req.id}")
         else:
             raise HTTPException(400, f"不支持的归档类型：{req.kind}")
+        # 双向同步：若归档的正是当前 SOP 在制项，一并清空
+        wf_cur = workflow.load_active_item(conn)
+        if wf_cur and (
+            (req.kind == "publish" and wf_cur.get("episodeId") == req.id)
+            or (req.kind == "topic" and wf_cur.get("topicId") == req.id)
+            or (req.kind == "cut" and wf_cur.get("cutId") == req.id)
+        ):
+            workflow.clear_active_item(conn)
         cfg = config.load_config()
         return {
             "ok": True,
@@ -772,6 +821,137 @@ def create_app(db_file: Path | None = None) -> FastAPI:
             "topics": [_row_topic(r) for r in conn.execute("SELECT * FROM topics ORDER BY id DESC").fetchall()],
             "publishEpisodes": publisher.list_episodes(conn),
         }
+
+    # ---------- Milestone 1: SSE Live Canvas 实时事件流 + 统一 SOP 状态机 + MCP 接入 ----------
+    @app.get("/api/events")
+    async def api_live_events():
+        return StreamingResponse(
+            events.BUS.subscribe(),
+            media_type="text/event-stream",
+            headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+        )
+
+    @app.get("/api/workflow/status")
+    def api_workflow_status() -> dict[str, Any]:
+        return workflow.get_studio_status(conn, config.load_config())
+
+    @app.get("/api/workflow/templates")
+    def api_workflow_templates() -> dict[str, Any]:
+        return {"workflows": workflow.list_workflows()}
+
+    @app.post("/api/workflow/start")
+    def api_workflow_start(req: WorkflowStartReq) -> dict[str, Any]:
+        try:
+            return workflow.start_item(conn, title=req.title, workflow=req.workflow, script=req.script)
+        except ValueError as exc:
+            raise HTTPException(400, str(exc)) from exc
+
+    @app.post("/api/workflow/ingest-video")
+    def api_workflow_ingest(req: WorkflowIngestReq) -> dict[str, Any]:
+        try:
+            return workflow.ingest_video(
+                conn,
+                video_path=req.video_path,
+                title=req.title,
+                workflow=req.workflow,
+                skip_transcribe=req.skip_transcribe,
+                cfg=config.load_config(),
+            )
+        except ValueError as exc:
+            raise HTTPException(400, str(exc)) from exc
+
+    @app.post("/api/workflow/decide")
+    def api_workflow_decide(req: WorkflowDecideReq) -> dict[str, Any]:
+        try:
+            return workflow.apply_decisions(
+                conn,
+                title=req.title,
+                title_index=req.title_index,
+                hook_approved=req.hook_approved,
+                motion_level=req.motion_level,
+                cover_input=req.cover_input,
+                cfg=config.load_config(),
+            )
+        except ValueError as exc:
+            raise HTTPException(400, str(exc)) from exc
+
+    @app.post("/api/workflow/produce")
+    def api_workflow_produce(req: WorkflowProduceReq | None = None) -> dict[str, Any]:
+        r = req or WorkflowProduceReq()
+        try:
+            return workflow.produce_package(
+                conn,
+                burn_subs=r.burn_subs,
+                generate_covers=r.generate_covers,
+                localize_copy=r.localize_copy,
+                cfg=config.load_config(),
+            )
+        except ValueError as exc:
+            raise HTTPException(400, str(exc)) from exc
+
+    @app.post("/api/workflow/prepare-publish")
+    async def api_workflow_prepare_publish(req: WorkflowPreparePublishReq | None = None) -> dict[str, Any]:
+        item = workflow.load_active_item(conn)
+        if not item or not item.get("episodeId"):
+            raise HTTPException(400, "当前没有已打包的在制内容，请先调用 /api/workflow/produce")
+        ep_id = int(item["episodeId"])
+        cfg = config.load_config()
+        ps = platforms.get_platform_status_map(conn)
+        targets = (req.platforms if req and req.platforms else [p for p in platforms.PLAT_ORDER if not ps.get(p, {}).get("disabled")])
+        results: dict[str, Any] = {}
+        for pid in targets:
+            try:
+                results[pid] = await publisher.fill_platform(conn, ep_id, pid, cfg=cfg)
+            except Exception as exc:
+                results[pid] = {"ok": False, "error": str(exc)}
+        events.BUS.publish("publish_ready", {
+            "itemId": item["id"],
+            "episodeId": ep_id,
+            "route": "#pub-confirm",
+            "autoFocus": True,
+            "toast": f"Agent 已完成 {len(targets)} 个平台填表，请在面板核对并逐一 Approve 发布",
+        })
+        return {"ok": True, "episodeId": ep_id, "results": results, "status": workflow.get_studio_status(conn, cfg)}
+
+    @app.post("/api/workflow/clear")
+    def api_workflow_clear(req: WorkflowClearReq | None = None) -> dict[str, Any]:
+        act = (req.action if req else "done") or "done"
+        item = workflow.load_active_item(conn)
+        if item:
+            if item.get("episodeId"):
+                try:
+                    api_lifecycle_archive(LifecycleArchiveReq(kind="publish", id=int(item["episodeId"]), action=act))
+                except Exception:
+                    pass
+            if item.get("topicId"):
+                try:
+                    api_lifecycle_archive(LifecycleArchiveReq(kind="topic", id=int(item["topicId"]), action=act))
+                except Exception:
+                    pass
+            if item.get("cutId"):
+                try:
+                    api_lifecycle_archive(LifecycleArchiveReq(kind="cut", id=int(item["cutId"]), action=act))
+                except Exception:
+                    pass
+            workflow.clear_active_item(conn)
+        events.BUS.publish("stage_changed", {
+            "route": "#dashboard",
+            "toast": "当前在制项已归档，流水线已回到 Clean Slate ✓",
+        })
+        return {"ok": True, "status": workflow.get_studio_status(conn, config.load_config())}
+
+    @app.get("/api/mcp/config")
+    def api_mcp_config() -> dict[str, Any]:
+        return mcp_server.get_mcp_client_config()
+
+    @app.post("/api/mcp/install")
+    def api_mcp_install(req: McpInstallReq) -> dict[str, Any]:
+        try:
+            res = mcp_server.install_mcp_config(req.target)
+        except ValueError as exc:
+            raise HTTPException(400, str(exc)) from exc
+        db.log_event(conn, "系统", "MCP", f"接入 {req.target}", res["path"])
+        return res
 
     @app.get("/api/deps")
     def api_deps() -> dict[str, Any]:

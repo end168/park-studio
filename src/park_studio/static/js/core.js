@@ -825,6 +825,8 @@
       if (b.deps) PS.S.deps = b.deps;
       if (b.lifecycle) PS.S.lifecycle = b.lifecycle;
       if (b.pipeline) PS.S.pipeline = b.pipeline;
+      if ('workflowItem' in b) PS.S.workflowItem = b.workflowItem || null;
+      if (Array.isArray(b.workflows)) PS.S.workflows = b.workflows;
       PS.S.needsOnboarding = !!b.needsOnboarding;
       PS.lastSyncError = '';
       PS.save();
@@ -1090,11 +1092,41 @@
     });
   };
 
+  // SSE Live Canvas 实时事件联动（外部 Agent 通过 MCP 操作时，桌面面板自动刷新并切到预览）
+  PS.liveConnected = false;
+  let liveES = null;
+  PS.connectLiveEvents = function () {
+    if (liveES || typeof EventSource === 'undefined') return;
+    try {
+      liveES = new EventSource('/api/events');
+      liveES.addEventListener('hello', () => { PS.liveConnected = true; });
+      const onAgentEvent = async e => {
+        let ev = {};
+        try { ev = JSON.parse(e.data || '{}'); } catch (_) {}
+        if (ev.episodeId) PS.setActivePubEp(ev.episodeId);
+        await PS.syncFromBackend();
+        if (ev.toast) PS.toast(`🤖 ${ev.toast}`, 'good');
+        const activeEl = document.activeElement;
+        const isTyping = activeEl && ['INPUT', 'TEXTAREA'].includes(activeEl.tagName);
+        if (ev.autoFocus && ev.route && !isTyping && location.hash !== ev.route) {
+          location.hash = ev.route;
+        } else if (!isTyping) {
+          PS.route();
+        }
+      };
+      ['item_started', 'titles_ready', 'decisions_applied', 'package_ready', 'publish_ready', 'stage_changed'].forEach(t => {
+        liveES.addEventListener(t, onAgentEvent);
+      });
+      liveES.onerror = () => { PS.liveConnected = false; };
+    } catch (_) {}
+  };
+
   PS.boot = async function () {
     window.addEventListener('hashchange', PS.route);
     if (!location.hash || location.hash === '#home') location.hash = '#dashboard';
     await PS.syncFromBackend();
     PS.route();
+    PS.connectLiveEvents();
     if (PS.S.needsOnboarding) {
       setTimeout(() => PS.openOnboarding(), 180);
     }

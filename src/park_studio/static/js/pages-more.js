@@ -225,6 +225,23 @@
 
         <div class="card stack">
           <div class="card-h">
+            <h3>🤖 外部 Agent MCP 接入（边聊边操控面板）</h3>
+            <span class="pill good">● 10 个 MCP Tools · SSE 实时联动</span>
+          </div>
+          <p class="sub m0" style="font-size:12.5px;line-height:1.6">
+            接入后，你可以直接在 <b>Antigravity / Claude Code / Codex</b> 里用自然语言驱动 Park Studio：读 KPI 与当前进度、接管录好的原片（转写 / A-B roll / 前 3 秒 Hook / 6 动机标题）、按轻/中/重动效出片做封面、自动填表，本桌面窗口会通过 SSE 实时同步弹出预览。
+          </p>
+          <div class="row" style="gap:8px;flex-wrap:wrap">
+            <button type="button" class="btn primary s" data-mcp-install="antigravity">一键接入 Antigravity</button>
+            <button type="button" class="btn s" data-mcp-install="claude">一键接入 Claude Code</button>
+            <button type="button" class="btn s" data-mcp-install="codex">一键接入 Codex</button>
+            <button type="button" class="btn s" id="btnCopyMcpJson">复制 MCP JSON 配置</button>
+          </div>
+          <div class="sub mono" style="font-size:11.5px">命令行也可运行：<code>park-studio mcp install antigravity</code> / <code>park-studio mcp config</code></div>
+        </div>
+
+        <div class="card stack">
+          <div class="card-h">
             <h3>飞书通知</h3>
             <span class="pill ${d.feishuEnabled ? 'good' : ''}">${d.feishuEnabled ? '✓ 已连接' : '未启用'}</span>
           </div>
@@ -393,6 +410,29 @@
     });
     main.querySelector('#btnSyncSite')?.addEventListener('click', () => {
       PS.toast(`已检查 ${s.siteName} 站点配置`, 'good');
+    });
+    main.querySelectorAll('[data-mcp-install]').forEach(b => b.onclick = async e => {
+      const target = b.dataset.mcpInstall;
+      const btn = e.currentTarget;
+      const old = btn.textContent;
+      btn.disabled = true; btn.textContent = '写入配置中…';
+      try {
+        const res = await PS.api('POST', '/api/mcp/install', { target });
+        PS.toast(`已注册 park-studio MCP 到 ${res.target}（${res.path}），重启客户端生效 ✓`, 'good');
+      } catch (err) {
+        PS.toast(err.message || 'MCP 写入失败', 'warn');
+      } finally {
+        btn.disabled = false; btn.textContent = old;
+      }
+    });
+    main.querySelector('#btnCopyMcpJson')?.addEventListener('click', async () => {
+      try {
+        const res = await PS.api('GET', '/api/mcp/config');
+        await navigator.clipboard?.writeText(res.jsonSnippet || '');
+        PS.toast(`已复制 Park Studio MCP 配置（含 ${res.toolsCount} 个工具）✓`, 'good');
+      } catch (err) {
+        PS.toast(err.message || '复制失败', 'warn');
+      }
     });
 
     main.querySelectorAll('[data-doc]').forEach(b => b.onclick = e => {

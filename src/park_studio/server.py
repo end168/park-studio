@@ -143,9 +143,37 @@ def cmd_cookies(action: str, file_path: str) -> int:
         return 1
 
 
+def cmd_mcp(action: str, target: str = "") -> int:
+    from . import mcp_server
+
+    act = (action or "serve").strip().lower()
+    if act == "serve":
+        mcp_server.run_stdio_server()
+        return 0
+    if act == "config":
+        cfg = mcp_server.get_mcp_client_config()
+        print("Park Studio MCP 配置（复制到 Antigravity / Claude Code / Cursor）：\n")
+        print(cfg["jsonSnippet"])
+        print("\nCodex (~/.codex/config.toml)：\n")
+        print(cfg["tomlSnippet"])
+        return 0
+    if act == "install":
+        tgt = (target or "antigravity").strip().lower()
+        try:
+            res = mcp_server.install_mcp_config(tgt)
+            print(f"✓ 已自动注册 park-studio MCP 到 {res['target']}：{res['path']}")
+            print("  重启对应客户端后，即可直接用自然语言让 Agent 驱动 Park Studio 流水线。")
+            return 0
+        except Exception as exc:
+            print(f"✗ MCP 安装失败：{exc}", file=sys.stderr)
+            return 1
+    print("用法：park-studio mcp serve | park-studio mcp config | park-studio mcp install <antigravity|claude|codex|cursor>")
+    return 2
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description="Park Studio — 开源本地内容生产线与多平台运营中控")
-    parser.add_argument("command", nargs="?", default="serve", choices=["serve", "check", "doctor", "cookies", "static"])
+    parser.add_argument("command", nargs="?", default="serve", choices=["serve", "check", "doctor", "cookies", "mcp", "static"])
     parser.add_argument("subarg1", nargs="?", default="")
     parser.add_argument("subarg2", nargs="?", default="")
     parser.add_argument("--host", default="127.0.0.1")
@@ -158,6 +186,9 @@ def main() -> None:
 
     if args.command == "cookies":
         raise SystemExit(cmd_cookies(args.subarg1, args.subarg2))
+
+    if args.command == "mcp":
+        raise SystemExit(cmd_mcp(args.subarg1, args.subarg2))
 
     if args.command == "static" or Path(args.dir).resolve() != STATIC_DIR.resolve():
         handler = functools.partial(StaticPreviewHandler, directory=args.dir)

@@ -280,9 +280,17 @@
     const lastAtDisp = PS.fmtRelTime(rawLastAt);
     const alertBanner = PS.syncAlertBanner(active);
 
+    const wfItem = PS.S.workflowItem || null;
+    const wfBadge = wfItem?.awaitingHuman && wfItem?.step === 'decide'
+      ? '<span class="pill accent">🤖 Agent 已出 6 标题 & 前3秒Hook · 等你拍板</span>'
+      : wfItem?.motionLevel
+        ? `<span class="pill" style="font-size:11px">${wfItem.videoStyle || '口播'} · ${wfItem.motionLevel === 'light' ? '轻动效' : wfItem.motionLevel === 'heavy' ? '重动效' : '中等动效'}</span>`
+        : '';
+
     const focusCardBody = focusItem ? `
       <div class="row" style="gap:8px;flex-wrap:wrap">
         <span class="pill ${focusItem.currentStage === 'publish' ? 'wait' : 'accent'}">${PS.esc(focusItem.currentLabel)}</span>
+        ${wfBadge}
         ${focusItem.meta ? `<span class="sub" style="font-size:12px">${PS.esc(focusItem.meta)}</span>` : ''}
       </div>
       <div style="font-size:16px;font-weight:700;line-height:1.4;color:var(--ink)">${PS.esc(focusItem.title)}</div>
@@ -305,7 +313,8 @@
       </div>
       <div style="font-size:15.5px;font-weight:700;color:var(--ink)">准备开始下一条视频</div>
       <div class="focus-next-box">
-        一次只推进 <b>1 条</b> 内容，从写稿 → 开拍 → 剪辑 → 打包 → 发布一路打穿，发完自动进复盘，绝不堆半成品。
+        一次只推进 <b>1 条</b> 内容：核心选题和口播稿由你亲手写，录完原片交给 Agent 接管转写、前 3 秒 Hook、6 标题、封面与多平台填表。
+        <div class="sub" style="font-size:11.5px;margin-top:4px">🤖 已开启 <b>MCP + 实时联动</b>：可直接在 Antigravity / Claude / Codex 对话操控本面板 · <a href="#settings" style="color:var(--accent)">查看 MCP 接入 ›</a></div>
       </div>
       <div class="row" style="gap:8px;flex-wrap:wrap;margin-top:auto;padding-top:2px">
         <a class="btn primary s" href="#source">从今日信源挑 1 题 (${newsCount}) ›</a>
