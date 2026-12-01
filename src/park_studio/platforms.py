@@ -497,11 +497,11 @@ async def _collect_follower_one(client: cdp.CDPClient, pid: str) -> dict[str, An
             if prof:
                 await client.evaluate(sid, f"(location.href={json.dumps(prof)}, 1)")
                 await asyncio.sleep(3.0)
-            txt = str(await client.evaluate(sid, "document.body ? document.body.innerText : ''") or "")
-            m = re.search(r"([\d,.]+\s*[KkMm万]?)\s*(?:followers|粉丝)", txt, re.I)
-            total = parse_cn_num(m.group(1)) if m else None
-            if total is not None:
-                reading = {"total": total, "history": []}
+                txt = str(await client.evaluate(sid, "document.querySelector('header')?.innerText || document.body?.innerText || ''") or "")
+                m = re.search(r"([\d,.]+\s*[KkMm万]?)\s*(?:followers|粉丝)", txt, re.I)
+                total = parse_cn_num(m.group(1)) if m else None
+                if total is not None:
+                    reading = {"total": total, "history": []}
 
         elif pid == "threads":
             prof = await client.evaluate(
@@ -511,22 +511,42 @@ async def _collect_follower_one(client: cdp.CDPClient, pid: str) -> dict[str, An
             if prof:
                 await client.evaluate(sid, f"(location.href={json.dumps(prof)}, 1)")
                 await asyncio.sleep(3.0)
-            txt = str(await client.evaluate(sid, "document.body ? document.body.innerText : ''") or "")
-            m = re.search(r"([\d,.]+\s*[KkMm万]?)\s*(?:followers|粉丝)", txt, re.I)
-            total = parse_cn_num(m.group(1)) if m else None
-            if total is not None:
-                reading = {"total": total, "history": []}
+                txt = str(await client.evaluate(sid, "document.querySelector('main')?.innerText || document.body?.innerText || ''") or "")
+                m = re.search(r"([\d,.]+\s*[KkMm万]?)\s*(?:followers|粉丝)", txt, re.I)
+                total = parse_cn_num(m.group(1)) if m else None
+                if total is not None:
+                    reading = {"total": total, "history": []}
 
         elif pid == "linkedin":
-            await asyncio.sleep(2.5)
-            txt = str(await client.evaluate(sid, "document.body ? document.body.innerText : ''") or "")
-            m = re.search(r"([\d,.]+\s*[KkMm万]?)\s*(?:followers|connections|关注者|好友)", txt, re.I)
-            if not m:
-                await client.evaluate(sid, "(location.href='https://www.linkedin.com/in/me/', 1)")
-                await asyncio.sleep(3.5)
-                txt = str(await client.evaluate(sid, "document.body ? document.body.innerText : ''") or "")
-                m = re.search(r"([\d,.]+\s*[KkMm万]?)\s*(?:followers|connections|关注者|位关注者)", txt, re.I)
-            total = parse_cn_num(m.group(1)) if m else None
+            # 严禁在 /feed/ 信息流里正则抓 followers（会误抓信息流里别人或公司的粉丝数），必须进入本人主页 /in/me/
+            await client.evaluate(sid, "(location.href='https://www.linkedin.com/in/me/', 1)")
+            total = None
+            for _ in range(9):
+                await asyncio.sleep(1.2)
+                cur_href = str(await client.evaluate(sid, "location.href") or "").lower()
+                if "/login" in cur_href or "/uas/login" in cur_href or "/checkpoint" in cur_href:
+                    return {"status": "not_logged_in", "reading": None, "error": "LinkedIn 登录已失效，请点「去登录」"}
+                if "/in/" not in cur_href or cur_href.rstrip("/").endswith("/in/me"):
+                    continue
+                got = await client.evaluate(
+                    sid,
+                    """(() => {
+                      const main = document.querySelector('main');
+                      if (!main) return null;
+                      const folLink = main.querySelector('a[href*="/feed/followers"]');
+                      if (folLink && folLink.innerText) return { src: 'followers_link', txt: folLink.innerText.trim() };
+                      const topSec = main.querySelector('section');
+                      const topTxt = topSec ? (topSec.innerText || '') : '';
+                      if (/followers|位关注者|关注者/i.test(topTxt)) return { src: 'top_section', txt: topTxt.slice(0, 1200) };
+                      return null;
+                    })()""",
+                )
+                if isinstance(got, dict) and got.get("txt"):
+                    m = re.search(r"([\d,.]+\s*[KkMm万]?)\s*(?:followers|位关注者|关注者)", str(got["txt"]), re.I)
+                    if m:
+                        total = parse_cn_num(m.group(1))
+                        if total is not None:
+                            break
             if total is not None:
                 reading = {"total": total, "history": []}
 
