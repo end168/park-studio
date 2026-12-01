@@ -230,18 +230,53 @@ def inspect_episode_dir(folder: Path) -> dict[str, Any]:
     }
 
 
-def scan_projects(cfg: dict[str, Any] | None = None, *, limit: int = 30) -> dict[str, Any]:
+import threading
+import time
+
+_SCAN_LOCK = threading.Lock()
+_SCAN_CACHE: dict[tuple[str, int], tuple[float, dict[str, Any]]] = {}
+_SCAN_TTL_S = 120.0
+
+
+def scan_projects(cfg: dict[str, Any] | None = None, *, limit: int = 30, timeout_s: float = 1.2) -> dict[str, Any]:
     root = project_root(cfg)
-    if not root.is_dir():
-        return {"root": str(root), "mounted": False, "projects": []}
-    dirs = [
-        p for p in root.iterdir()
-        if p.is_dir() and not p.name.startswith(".") and p.name not in IGNORE_DIRS
-    ]
-    dirs.sort(key=lambda p: (p.name if DATE_PREFIX_RE.match(p.name) else "", p.stat().st_mtime), reverse=True)
-    items = [inspect_episode_dir(d) for d in dirs[:limit]]
-    return {
-        "root": str(root),
-        "mounted": True,
-        "projects": items,
-    }
+    root_s = str(root)
+    key = (root_s, limit)
+    now = time.monotonic()
+    with _SCAN_LOCK:
+        hit = _SCAN_CACHE.get(key)
+        if hit and (now - hit[0]) < _SCAN_TTL_S:
+            return hit[1]
+
+    box: list[dict[str, Any]] = []
+
+    def _run() -> None:
+        if not root.is_dir():
+            box.append({"root": root_s, "mounted": False, "projects": []})
+            return
+        dirs = [
+            p for p in root.iterdir()
+            if p.is_dir() and not p.name.startswith(".") and p.name not in IGNORE_DIRS
+        ]
+        dirs.sort(key=lambda p: (p.name if DATE_PREFIX_RE.match(p.name) else "", p.stat().st_mtime), reverse=True)
+        items = [inspect_episode_dir(d) for d in dirs[:limit]]
+        box.append({"root": root_s, "mounted": True, "projects": items})
+
+    if root_s.startswith("/Volumes/") and timeout_s > 0:
+        th = threading.Thread(target=_run, daemon=True)
+        th.start()
+        th.join(timeout=timeout_s)
+        if box:
+            res = box[0]
+            ttl_bias = 0.0
+        else:
+            res = {"root": root_s, "mounted": False, "projects": [], "note": "外接盘响应超时，已跳过扫描"}
+            ttl_bias = _SCAN_TTL_S - 30.0
+    else:
+        _run()
+        res = box[0]
+        ttl_bias = 0.0
+
+    with _SCAN_LOCK:
+        _SCAN_CACHE[key] = (time.monotonic() - ttl_bias, res)
+    return res

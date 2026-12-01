@@ -33,6 +33,14 @@ UPLOAD_URLS: dict[str, str] = {
 DOMESTIC_MANUAL = {"douyin", "xhs", "bilibili", "channels", "tiktok", "instagram", "threads", "linkedin", "meta"}
 
 
+import threading
+import time
+
+_PREFLIGHT_LOCK = threading.Lock()
+_PREFLIGHT_CACHE: dict[tuple[str, str, str, bool], tuple[float, dict[str, Any]]] = {}
+_PREFLIGHT_TTL_S = 180.0
+
+
 def check_mp4_faststart(path: Path) -> dict[str, Any]:
     """纯 Python 校验 MP4 是否满足 faststart（moov atom 在 mdat 之前），不依赖外部 ffprobe。"""
     if not path.is_file():
@@ -54,17 +62,59 @@ def check_mp4_faststart(path: Path) -> dict[str, Any]:
         return {"exists": True, "faststart": False, "size_mb": size_mb, "note": str(exc)}
 
 
-def preflight_episode(ep: dict[str, Any]) -> dict[str, Any]:
-    vp = Path(ep.get("videoPath") or "").expanduser() if ep.get("videoPath") else None
-    cv = Path(ep.get("coverVPath") or "").expanduser() if ep.get("coverVPath") else None
-    ch = Path(ep.get("coverHPath") or "").expanduser() if ep.get("coverHPath") else None
-    video_info = check_mp4_faststart(vp) if vp else {"exists": False, "faststart": False, "size_mb": 0.0, "note": "尚未绑定本地成片路径"}
-    return {
-        "video": video_info,
-        "cover_v": bool(cv and cv.is_file()),
-        "cover_h": bool(ch and ch.is_file()),
-        "has_copy": bool((ep.get("publishJson") or {}).get("title") or ep.get("title")),
-    }
+def preflight_episode(ep: dict[str, Any], *, use_cache: bool = True, timeout_s: float = 0.6) -> dict[str, Any]:
+    vp_s = str(ep.get("videoPath") or "")
+    cv_s = str(ep.get("coverVPath") or "")
+    ch_s = str(ep.get("coverHPath") or "")
+    has_copy = bool((ep.get("publishJson") or {}).get("title") or ep.get("title"))
+    key = (vp_s, cv_s, ch_s, has_copy)
+    now = time.monotonic()
+    if use_cache:
+        with _PREFLIGHT_LOCK:
+            hit = _PREFLIGHT_CACHE.get(key)
+            if hit and (now - hit[0]) < _PREFLIGHT_TTL_S:
+                return hit[1]
+
+    result_box: list[dict[str, Any]] = []
+
+    def _probe() -> None:
+        vp = Path(vp_s).expanduser() if vp_s else None
+        cv = Path(cv_s).expanduser() if cv_s else None
+        ch = Path(ch_s).expanduser() if ch_s else None
+        video_info = check_mp4_faststart(vp) if vp else {"exists": False, "faststart": False, "size_mb": 0.0, "note": "尚未绑定本地成片路径"}
+        result_box.append({
+            "video": video_info,
+            "cover_v": bool(cv and cv.is_file()),
+            "cover_h": bool(ch and ch.is_file()),
+            "has_copy": has_copy,
+        })
+
+    # 若路径位于慢速/休眠外接盘（如 /Volumes/...），硬超时避免卡死整个 /api/bootstrap
+    is_external = any(p.startswith("/Volumes/") for p in (vp_s, cv_s, ch_s) if p)
+    if is_external and timeout_s > 0:
+        th = threading.Thread(target=_probe, daemon=True)
+        th.start()
+        th.join(timeout=timeout_s)
+        if result_box:
+            res = result_box[0]
+            ttl_bias = 0.0
+        else:
+            res = {
+                "video": {"exists": False, "faststart": False, "size_mb": 0.0, "note": "外接盘响应超时，已跳过预检（插稳硬盘后刷新）"},
+                "cover_v": False,
+                "cover_h": False,
+                "has_copy": has_copy,
+            }
+            ttl_bias = _PREFLIGHT_TTL_S - 30.0
+    else:
+        _probe()
+        res = result_box[0]
+        ttl_bias = 0.0
+
+    if use_cache:
+        with _PREFLIGHT_LOCK:
+            _PREFLIGHT_CACHE[key] = (time.monotonic() - ttl_bias, res)
+    return res
 
 
 def list_episodes(conn: sqlite3.Connection) -> list[dict[str, Any]]:

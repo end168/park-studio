@@ -3,11 +3,89 @@ from __future__ import annotations
 
 import json
 import sqlite3
+import threading
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
 from . import config
+
+
+class _LockedCursor:
+    def __init__(self, cur: sqlite3.Cursor, lock: threading.RLock) -> None:
+        self._cur = cur
+        self._lock = lock
+
+    def fetchone(self) -> Any:
+        with self._lock:
+            return self._cur.fetchone()
+
+    def fetchall(self) -> list[Any]:
+        with self._lock:
+            return self._cur.fetchall()
+
+    def fetchmany(self, size: int = 1) -> list[Any]:
+        with self._lock:
+            return self._cur.fetchmany(size)
+
+    def __iter__(self) -> Any:
+        with self._lock:
+            return iter(self._cur.fetchall())
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._cur, name)
+
+
+class _LockedConnection:
+    """线程安全的 sqlite3.Connection 代理，避免 FastAPI 多线程并发复用同一连接触发 InterfaceError。"""
+
+    def __init__(self, raw: sqlite3.Connection) -> None:
+        self._raw = raw
+        self._lock = threading.RLock()
+
+    def execute(self, sql: str, parameters: Any = ()) -> _LockedCursor:
+        with self._lock:
+            return _LockedCursor(self._raw.execute(sql, parameters), self._lock)
+
+    def executemany(self, sql: str, seq_of_parameters: Any) -> _LockedCursor:
+        with self._lock:
+            return _LockedCursor(self._raw.executemany(sql, seq_of_parameters), self._lock)
+
+    def executescript(self, sql_script: str) -> _LockedCursor:
+        with self._lock:
+            return _LockedCursor(self._raw.executescript(sql_script), self._lock)
+
+    def commit(self) -> None:
+        with self._lock:
+            self._raw.commit()
+
+    def rollback(self) -> None:
+        with self._lock:
+            self._raw.rollback()
+
+    def close(self) -> None:
+        with self._lock:
+            self._raw.close()
+
+    def cursor(self) -> _LockedCursor:
+        with self._lock:
+            return _LockedCursor(self._raw.cursor(), self._lock)
+
+    def __enter__(self) -> "_LockedConnection":
+        self._lock.acquire()
+        return self
+
+    def __exit__(self, exc_type: Any, exc: Any, tb: Any) -> None:
+        try:
+            if exc_type is None:
+                self._raw.commit()
+            else:
+                self._raw.rollback()
+        finally:
+            self._lock.release()
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._raw, name)
 
 
 def now_iso() -> str:
@@ -21,11 +99,12 @@ def db_path() -> Path:
 def connect(path: Path | None = None) -> sqlite3.Connection:
     target = Path(path) if path else db_path()
     target.parent.mkdir(parents=True, exist_ok=True)
-    conn = sqlite3.connect(str(target), check_same_thread=False)
-    conn.row_factory = sqlite3.Row
-    conn.execute("PRAGMA journal_mode=WAL")
-    conn.execute("PRAGMA foreign_keys=ON")
-    return conn
+    raw = sqlite3.connect(str(target), check_same_thread=False, timeout=15.0)
+    raw.row_factory = sqlite3.Row
+    raw.execute("PRAGMA journal_mode=WAL")
+    raw.execute("PRAGMA foreign_keys=ON")
+    raw.execute("PRAGMA busy_timeout=10000")
+    return _LockedConnection(raw)  # type: ignore[return-value]
 
 
 SCHEMA = """
