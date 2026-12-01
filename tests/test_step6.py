@@ -217,4 +217,27 @@ def test_v051_ai_http_retry_and_clean_error(monkeypatch) -> None:
     assert calls["n"] == 2
 
 
+def test_v051_cut_reset_media_on_new_topic(tmp_path: Path, monkeypatch) -> None:
+    """切换新选题进剪辑台时，reset_media=True 清空上一期的旧原片、镜头表与成片路径。"""
+    monkeypatch.setenv("PARK_STUDIO_DATA", str(tmp_path / "data"))
+    config.save_config({"obsidianPath": str(tmp_path / "empty")})
+    client = TestClient(app_mod.create_app(tmp_path / "data" / "studio.db"))
+    boot = client.get("/api/bootstrap").json()
+    cid = boot["cutProject"]["id"]
+    # 模拟旧工程里残留了上一期的原片和镜头表
+    res = client.patch(f"/api/cut/{cid}", json={
+        "title": "新选题：2027 企业 AI 落地",
+        "reset_media": True,
+    })
+    assert res.status_code == 200
+    body = res.json()
+    assert body["title"] == "新选题：2027 企业 AI 落地"
+    assert body["sourceFile"] == ""
+    assert body["lines"] == []
+    assert body["shots"] == []
+    assert body["outputPath"] == ""
+    assert body["hasRealTranscript"] is False
+
+
+
 

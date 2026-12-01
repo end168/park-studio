@@ -405,9 +405,24 @@
       if (it.episodeId) PS.setActivePubEp(it.episodeId);
       if (it.topicId && it.nextHash.startsWith('#write')) PS.selectTopicForWrite?.(it.topicId);
       if (it.nextHash === '#cut' && it.title && PS.S.cutProject) {
-        PS.S.cutProject.title = it.title;
-        if (PS.S.cutProject.id) await PS.api('PATCH', `/api/cut/${PS.S.cutProject.id}`, { title: it.title }).catch(() => {});
+        if (it.topicId) PS.selectTopicForWrite?.(it.topicId);
+        const titleChanged = (PS.S.cutProject.title || '').trim() !== it.title.trim();
+        if (PS.S.cutProject.id) {
+          const updated = await PS.api('PATCH', `/api/cut/${PS.S.cutProject.id}`, titleChanged ? { title: it.title, reset_media: true } : { title: it.title }).catch(() => null);
+          if (updated) PS.S.cutProject = { ...PS.S.cutProject, ...updated };
+        }
+        if (titleChanged) {
+          PS.S.cutProject.title = it.title;
+          PS.S.cutProject.sourceFile = '';
+          PS.S.cutProject.lines = [];
+          PS.S.cutProject.shots = [];
+          PS.S.cutProject.outputPath = '';
+          PS.S.cutProject.videoInfo = null;
+          PS.S.cutProject.hasRealTranscript = false;
+        }
         PS.save();
+        location.hash = titleChanged ? '#cut/import' : '#cut';
+        return;
       }
       location.hash = it.nextHash;
     });

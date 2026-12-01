@@ -1429,12 +1429,28 @@
         await PS.api('PATCH', `/api/topics/${PS.S.activeTopicId}`, { title: sc.title, body: sc.body, finalize: true }).catch(() => {});
       }
       if (PS.S.cutProject && sc.title) {
-        PS.S.cutProject.title = sc.title;
-        if (PS.S.cutProject.id) await PS.api('PATCH', `/api/cut/${PS.S.cutProject.id}`, { title: sc.title }).catch(() => {});
+        const titleChanged = (PS.S.cutProject.title || '').trim() !== sc.title.trim();
+        const patch = titleChanged ? { title: sc.title, reset_media: true } : { title: sc.title };
+        if (PS.S.cutProject.id) {
+          const updated = await PS.api('PATCH', `/api/cut/${PS.S.cutProject.id}`, patch).catch(() => null);
+          if (updated) PS.S.cutProject = { ...PS.S.cutProject, ...updated };
+        }
+        if (titleChanged) {
+          PS.S.cutProject.title = sc.title;
+          PS.S.cutProject.sourceFile = '';
+          PS.S.cutProject.lines = [];
+          PS.S.cutProject.shots = [];
+          PS.S.cutProject.hookIdx = [];
+          PS.S.cutProject.dropIdx = [];
+          PS.S.cutProject.outputPath = '';
+          PS.S.cutProject.videoInfo = null;
+          PS.S.cutProject.hasRealTranscript = false;
+        }
       }
+      cutStep = 'import';
       PS.save();
-      PS.toast('稿子已定稿并落盘！正在进入剪辑台 ✓', 'good');
-      location.hash = '#cut';
+      PS.toast('稿子已定稿！先打开提词器拍完原片，再在下方导入剪辑 ✓', 'good');
+      location.hash = '#cut/import';
     };
   };
 
@@ -1498,15 +1514,37 @@
 
   PS.pages['cut-todo'] = function () {
     const finalized = PS.S.topics.filter(t => !t.trash && t.final_at);
-    PS.shell('cut-todo', [['剪辑工作台', '#cut'], ['待剪', '#cut-todo']], `
-      <div class="ph"><div><h1>待剪</h1><p>已定稿待剪辑的稿件，或直接进入剪辑台导入本地原片 / SRT。</p></div><div class="acts"><a class="btn primary" href="#cut">打开剪辑台 ›</a></div></div>
+    const main = PS.shell('cut-todo', [['剪辑工作台', '#cut'], ['待剪', '#cut-todo']], `
+      <div class="ph"><div><h1>待剪</h1><p>已定稿待拍 / 待剪辑的稿件，点右侧带着本期稿件进入「1 导入转写」。</p></div><div class="acts"><a class="btn primary" href="#cut/import">打开剪辑台 ›</a></div></div>
       <div class="stack tight">
         ${finalized.map(t => `<div class="card row" style="padding:13px 16px">
           <div class="min0 grow"><b>${PS.esc(t.title)}</b><div class="sub">定稿于 ${PS.esc((t.final_at || '').slice(0, 16).replace('T', ' '))}</div></div>
-          <a class="btn primary s" href="#cut">去剪这条 ›</a>
-        </div>`).join('') || `<div class="card row"><div class="min0 grow"><b>${PS.esc(PS.S.cutProject.title)}</b><div class="sub">原片：${PS.esc(PS.S.cutProject.sourceFile || '未导入')} · ${PS.esc(PS.S.cutProject.duration || '–')}</div></div><a class="btn primary s" href="#cut">进入剪辑台 ›</a></div>`}
+          <button type="button" class="btn primary s" data-cut-topic="${t.id}">去拍 / 去剪这条 ›</button>
+        </div>`).join('') || `<div class="card row"><div class="min0 grow"><b>${PS.esc(PS.S.cutProject.title)}</b><div class="sub">原片：${PS.esc(PS.S.cutProject.sourceFile || '未导入')} · ${PS.esc(PS.S.cutProject.duration || '–')}</div></div><a class="btn primary s" href="#cut/import">进入剪辑台 ›</a></div>`}
       </div>
     `, 'mid');
+    main.querySelectorAll('[data-cut-topic]').forEach(b => b.onclick = async () => {
+      const t = PS.selectTopicForWrite(+b.dataset.cutTopic);
+      if (t && PS.S.cutProject) {
+        const titleChanged = (PS.S.cutProject.title || '').trim() !== (t.title || '').trim();
+        if (PS.S.cutProject.id) {
+          const updated = await PS.api('PATCH', `/api/cut/${PS.S.cutProject.id}`, titleChanged ? { title: t.title, reset_media: true } : { title: t.title }).catch(() => null);
+          if (updated) PS.S.cutProject = { ...PS.S.cutProject, ...updated };
+        }
+        if (titleChanged) {
+          PS.S.cutProject.title = t.title;
+          PS.S.cutProject.sourceFile = '';
+          PS.S.cutProject.lines = [];
+          PS.S.cutProject.shots = [];
+          PS.S.cutProject.outputPath = '';
+          PS.S.cutProject.videoInfo = null;
+          PS.S.cutProject.hasRealTranscript = false;
+        }
+        PS.save();
+      }
+      cutStep = 'import';
+      location.hash = '#cut/import';
+    });
   };
 
   PS.pages.cut = function (sub) {
@@ -1517,11 +1555,18 @@
 
     const cp = PS.S.cutProject;
     const cutId = cp.id || 1;
+    // 若还没有导入任何原片或逐字稿，且用户没有手动强制停在某一步，自动落在「1 导入转写」
+    if (!sub && !cp.sourceFile && !(cp.lines || []).length && cutStep !== 'import') {
+      cutStep = 'import';
+    }
     const mode = cp.mode || 'rough';
     const dropIdx = Array.isArray(cp.dropIdx) ? cp.dropIdx : [];
     const hookIdx = Array.isArray(cp.hookIdx) ? cp.hookIdx : [];
     const pauseS = Number(cp.pauseS || 0.8);
     const env = PS.S.cutEnv || {};
+    const matchedTopic = (PS.S.topics || []).find(t => !t.trash && ((t.title || '').trim() === (cp.title || '').trim() || t.id === PS.S.activeTopicId));
+    const scriptBody = (matchedTopic?.body || PS.S.script?.body || '').trim();
+    const scriptChars = scriptBody.replace(/\s/g, '').length;
     const cutAg = PS.S.settings.cutAgentBackend && PS.S.settings.cutAgentBackend !== 'inherit'
       ? `${PS.S.settings.cutAgentBackend}${PS.S.settings.cutAgentModel ? ' / ' + PS.S.settings.cutAgentModel : ''}`
       : `跟随全局 (${PS.S.settings.aiBackend || 'gemini'})`;
@@ -1551,46 +1596,78 @@
     let body = '';
     if (cutStep === 'import') {
       const readyProjs = (PS.S.projects?.projects || []).filter(p => p.videoPath).slice(0, 6);
-      body = `<div class="stack">
-        <div class="card stack">
-          <div class="row" style="flex-wrap:wrap;gap:8px">
-            <b>导入本机原片 / 剪映 SRT（100% 本地处理，绝不上传云端）</b>
-            <span class="grow"></span>
-            <span class="pill ${env.ffmpeg ? 'good' : 'warn'}">ffmpeg ${env.ffmpeg ? '✓' : '缺失'}</span>
-            <span class="pill ${env.transcribe ? 'good' : 'warn'}">转写：${PS.esc(env.transcribe || '未安装')}</span>
+      body = `<div class="rev-2col">
+        <div class="stack">
+          <div class="card stack tight" style="background:linear-gradient(135deg,color-mix(in srgb,var(--accent-soft) 50%,var(--surface)),var(--surface));border-color:color-mix(in srgb,var(--accent) 28%,var(--line-soft))">
+            <div class="row" style="flex-wrap:wrap;gap:8px">
+              <span class="pill accent">这一步该准备什么？</span>
+              <b style="font-size:14px">${cp.sourceFile ? '已绑定原片，可以开始本机离线转写' : '先拍好一条口播原片（.mp4 / .mov），再在下方导入'}</b>
+              <span class="grow"></span>
+              ${scriptBody ? `<button type="button" class="btn primary s" id="cutOpenPrompter">${PS.icon('spark', 'sm')}还没拍？打开本期提词器（${scriptChars} 字）</button>` : ''}
+              <a class="btn s" href="#write">回写稿页 ›</a>
+            </div>
+            <div class="sub" style="font-size:12.5px;line-height:1.55">
+              <b>完整 3 步：</b>① 照着定稿录完口播原片 → ② 在下面选中原片，点「离线转写 + 标口误」→ ③ 进第 2 步删口误 / 排镜头表 → 第 3 步一键出片并自动入库发布台。
+            </div>
           </div>
-          <div class="sys-2col">
-            <div><label class="sub" style="display:block;margin-bottom:4px">视频标题（将用于生成统一工程目录名）</label><input type="text" id="ciTitle" value="${PS.esc(cp.title || '')}" placeholder="如：AI 时代怎么搭本地内容生产线"></div>
-            <div>
-              <label class="sub" style="display:block;margin-bottom:4px">本机原片路径（.mp4 / .mov）</label>
-              <div class="row" style="gap:6px">
-                <input type="text" id="ciVideo" class="mono grow" value="${PS.esc(cp.sourceFile || '')}" placeholder="/Volumes/.../raw.mov 或 ~/Movies/.../raw.mp4">
-                ${PS.isMacApp ? '<button type="button" class="btn s" id="pickVideoBtn">选文件…</button>' : ''}
+
+          <div class="card stack">
+            <div class="row" style="flex-wrap:wrap;gap:8px">
+              <b>导入本机原片 / 剪映 SRT（100% 本地处理，绝不上传云端）</b>
+              <span class="grow"></span>
+              <span class="pill ${env.ffmpeg ? 'good' : 'warn'}">ffmpeg ${env.ffmpeg ? '✓' : '缺失'}</span>
+              <span class="pill ${env.transcribe ? 'good' : 'warn'}">转写：${PS.esc(env.transcribe || '未安装')}</span>
+            </div>
+            <div class="sys-2col">
+              <div><label class="sub" style="display:block;margin-bottom:4px">视频标题（将用于生成统一工程目录名）</label><input type="text" id="ciTitle" value="${PS.esc(cp.title || '')}" placeholder="如：AI 时代怎么搭本地内容生产线"></div>
+              <div>
+                <label class="sub" style="display:block;margin-bottom:4px">本机原片路径（.mp4 / .mov）</label>
+                <div class="row" style="gap:6px">
+                  <input type="text" id="ciVideo" class="mono grow" value="${PS.esc(cp.sourceFile || '')}" placeholder="点右侧选文件，或粘贴本地 .mp4 / .mov 路径">
+                  ${PS.isMacApp ? '<button type="button" class="btn s" id="pickVideoBtn">选文件…</button>' : ''}
+                </div>
               </div>
             </div>
-          </div>
-          <div>
-            <label class="sub" style="display:block;margin-bottom:4px">可选：剪映导出的 .srt 字幕路径（高级动效模式可直接毫秒级导入，免重新转写）</label>
-            <div class="row" style="gap:6px">
-              <input type="text" id="ciSrt" class="mono grow" value="${PS.esc(cp.srtPath || '')}" placeholder="留空则在下方点「本机 mlx-whisper 离线转写」">
-              ${PS.isMacApp ? '<button type="button" class="btn s" id="pickSrtBtn">选文件…</button>' : ''}
+            <div>
+              <label class="sub" style="display:block;margin-bottom:4px">可选：剪映导出的 .srt 字幕路径（高级动效模式可直接毫秒级导入，免重新转写）</label>
+              <div class="row" style="gap:6px">
+                <input type="text" id="ciSrt" class="mono grow" value="${PS.esc(cp.srtPath || '')}" placeholder="留空则在下方点「本机 mlx-whisper 离线转写」">
+                ${PS.isMacApp ? '<button type="button" class="btn s" id="pickSrtBtn">选文件…</button>' : ''}
+              </div>
             </div>
+            <div class="row" style="flex-wrap:wrap;gap:8px">
+              <button class="btn" id="ciLoadBtn">1. 校验并载入媒体</button>
+              <button class="btn primary" id="ciTranscribeBtn">${PS.icon('mic', 'sm')}2. 本机 ${PS.esc(env.transcribe || 'mlx-whisper')} 离线转写 + 标口误</button>
+              ${cp.hasRealTranscript || (cp.lines || []).length ? '<button class="btn" id="toPlanBtn">已有逐字稿 → 下一步 ›</button>' : ''}
+            </div>
+            ${cp.videoInfo ? `<div class="sub mono" style="font-size:12px">已识别视频：${cp.videoInfo.width}×${cp.videoInfo.height} · ${cp.videoInfo.fps}fps · ${cp.videoInfo.durationText} · ${cp.videoInfo.sizeMb} MB</div>` : ''}
           </div>
-          <div class="row" style="flex-wrap:wrap;gap:8px">
-            <button class="btn" id="ciLoadBtn">1. 校验并载入媒体</button>
-            <button class="btn primary" id="ciTranscribeBtn">${PS.icon('mic', 'sm')}2. 本机 ${PS.esc(env.transcribe || 'mlx-whisper')} 离线转写 + 标口误</button>
-            ${cp.hasRealTranscript || (cp.lines || []).length ? '<button class="btn" id="toPlanBtn">已有逐字稿 → 下一步 ›</button>' : ''}
-          </div>
-          ${cp.videoInfo ? `<div class="sub mono" style="font-size:12px">已识别视频：${cp.videoInfo.width}×${cp.videoInfo.height} · ${cp.videoInfo.fps}fps · ${cp.videoInfo.durationText} · ${cp.videoInfo.sizeMb} MB</div>` : ''}
         </div>
 
-        ${readyProjs.length ? `<div class="card stack tight">
-          <div class="row"><b style="font-size:13.5px">快速从本地工程目录选一条视频试剪</b><span class="sub">扫描自 ${PS.esc(PS.S.projects?.root || '')}</span></div>
-          ${readyProjs.map((p, idx) => `<div class="row" style="padding:7px 0;border-top:1px solid var(--line-soft)">
-            <div class="min0 grow"><b style="font-size:13px">${PS.esc(p.name)}</b><div class="sub mono clip1" style="font-size:11px">${PS.esc(p.videoPath)}</div></div>
-            <button class="btn s" data-pick-proj="${idx}">填入路径</button>
-          </div>`).join('')}
-        </div>` : ''}
+        <div class="stack">
+          ${cp.sourceFile && (cp.sourceFile.includes('/') || cp.sourceFile.startsWith('~')) ? `
+            <div class="card stack tight">
+              <b style="font-size:13.5px">当前已选原片预览</b>
+              <div style="border-radius:10px;overflow:hidden;background:#0D0E10">
+                <video controls preload="metadata" style="width:100%;max-height:240px;display:block" src="/api/media/stream?path=${encodeURIComponent(cp.sourceFile)}"></video>
+              </div>
+              <div class="sub mono clip1" style="font-size:11.5px">${PS.esc(cp.sourceFile)}</div>
+            </div>
+          ` : `
+            <div class="card stack tight">
+              <b style="font-size:13.5px">当前未导入原片</b>
+              <p class="sub m0" style="font-size:12.5px;line-height:1.6">录完视频后在左侧选定 <code>.mp4 / .mov</code> 路径即可预览与离线转写。如果不想自己拍口播、只想做英文图文或纯文字，也可以直接去 <a href="#pub-pack">发布打包页 ›</a>。</p>
+            </div>
+          `}
+
+          ${readyProjs.length ? `<div class="card stack tight">
+            <div class="row"><b style="font-size:13.5px">快速从本地工程目录选一条视频试剪</b><span class="sub clip1" style="font-size:11.5px">${PS.esc(PS.S.projects?.root || '')}</span></div>
+            ${readyProjs.map((p, idx) => `<div class="row" style="padding:7px 0;border-top:1px solid var(--line-soft);gap:8px">
+              <div class="min0 grow"><b class="clip1" style="display:block;font-size:12.5px">${PS.esc(p.name)}</b><div class="sub mono clip1" style="font-size:11px">${PS.esc(p.videoPath)}</div></div>
+              <button class="btn s" data-pick-proj="${idx}">填入</button>
+            </div>`).join('')}
+          </div>` : ''}
+        </div>
       </div>`;
     } else if (cutStep === 'plan') {
       const lines = cp.lines || [];
@@ -1681,8 +1758,9 @@
         </div>`;
       }
     } else {
-      const promptTxt = `按 ~/.park-studio/projects/EP${cp.episode}/worktable.json 里的 Hook（第 ${hookIdx.join('、') || '无'} 句）和 ${(cp.shots || []).length} 个动效镜头表，用 park-video-v2 剪辑 ${cp.sourceFile}（${cp.burnSubs ? '烧字幕' : '不烧字幕'}），成片输出到统一工程目录 final/上传/。`;
-      body = `<div class="stack" style="max-width:780px;margin:0 auto">
+      const hasSource = Boolean(cp.sourceFile && (cp.sourceFile.includes('/') || cp.sourceFile.startsWith('~')));
+      const promptTxt = `按 ~/.park-studio/projects/EP${cp.episode}/worktable.json 里的 Hook（第 ${hookIdx.join('、') || '无'} 句）和 ${(cp.shots || []).length} 个动效镜头表，用 park-video-v2 剪辑 ${cp.sourceFile || '<原片路径>'}（${cp.burnSubs ? '烧字幕' : '不烧字幕'}），成片输出到统一工程目录 final/上传/。`;
+      body = `<div class="rev-2col">
         <div class="card stack">
           <div class="row" style="flex-wrap:wrap;gap:8px">
             <b>${mode === 'rough' ? '一键粗剪渲染（ffmpeg 两遍 -16 LUFS 响度 + faststart 自动落盘）' : '高级动效渲染（导出 worktable.json + 一键后台触发独立剪辑 Agent）'}</b>
@@ -1692,30 +1770,56 @@
               <button class="${!cp.burnSubs ? 'on' : ''}" data-sub="0">不烧字幕</button>
             </div>
           </div>
-          <ul class="m0 sub" style="padding-left:18px;line-height:1.8;font-size:13px">
+          ${!hasSource ? `
+            <div class="callout-warm row" style="gap:10px;flex-wrap:wrap">
+              <div class="grow"><b>尚未导入本期原片</b>：请先回到「1 导入转写」选中你刚拍好的视频文件，再回到这里渲染出片。</div>
+              <button type="button" class="btn primary s" data-cs="import">← 回第 1 步导入原片</button>
+            </div>
+          ` : ''}
+          <ul class="m0 sub" style="padding-left:18px;line-height:1.85;font-size:13px">
             <li>原片：<code class="mono">${PS.esc(cp.sourceFile || '未导入')}</code></li>
             <li>前置 Hook：已选 <b>${hookIdx.length}</b> 句原话 · 剪掉 <b>${dropIdx.length}</b> 句口误/语气词 · 停顿阈值 <b>${pauseS}s</b></li>
-            <li>落盘目标：自动写入统一目录 <code class="mono">&lt;projectRoot&gt;/YYYY-MM-DD_${PS.esc((cp.title || '').slice(0, 20))}/final/上传/</code> 并载入发布工作台</li>
+            <li>镜头表：已排 <b>${(cp.shots || []).length}</b> 镜 · 逐字稿 <b>${(cp.lines || []).length}</b> 句</li>
+            <li>落盘目标：自动写入统一目录 <code class="mono">&lt;projectRoot&gt;/YYYY-MM-DD_${PS.esc((cp.title || '').slice(0, 24))}/final/上传/</code> 并载入发布工作台</li>
             ${mode === 'motion' ? `<li>真执行权限：${PS.S.settings.cutAgentAllowExec ? '<span class="pill good" style="font-size:11px;padding:1px 7px">✓ 已授权（将由剪辑 Agent 直接渲染成片与封面）</span>' : '<span class="pill wait" style="font-size:11px;padding:1px 7px">仅只读规划</span> <a href="#settings" style="margin-left:6px">去系统页授权真剪辑 ›</a>'}</li>` : ''}
           </ul>
           <div class="row" style="flex-wrap:wrap;gap:8px">
-            <button class="btn primary" id="runRenderBtn">${PS.icon('film', 'sm')}${mode === 'rough' ? '一键开始粗剪渲染并落盘' : (PS.S.settings.cutAgentAllowExec ? '让剪辑 Agent 动手渲染动效成片' : '一键触发独立剪辑 Agent 规划')}</button>
+            <button class="btn primary" id="runRenderBtn" ${!hasSource ? 'disabled title="请先在第 1 步导入原片"' : ''}>${PS.icon('film', 'sm')}${mode === 'rough' ? '一键开始粗剪渲染并落盘' : (PS.S.settings.cutAgentAllowExec ? '让剪辑 Agent 动手渲染动效成片' : '一键触发独立剪辑 Agent 规划')}</button>
             <button class="btn" id="dlSpec">导出 / 查看 worktable.json</button>
             <button class="btn" id="copyPrompt">${PS.icon('copy', 'sm')}复制指令备用</button>
           </div>
           <details><summary class="sub" style="font-size:12px;cursor:pointer">查看备用终端指令</summary><pre class="codebox" style="margin-top:8px">${PS.esc(promptTxt)}</pre></details>
         </div>
 
-        ${cp.outputPath ? `<div class="card stack tight" style="border-color:var(--good)">
-          <div class="row">
-            <div class="min0 grow"><b style="color:var(--good)">最新渲染成片已落盘（可直接播放核对）</b><div class="sub mono clip1" style="font-size:12px">${PS.esc(cp.outputPath)}</div></div>
-            <a class="btn s" href="#pub-pack">去做封面 & 适配文案 ›</a>
-            <a class="btn primary s" href="#pub-confirm">去发布工作台填表 ›</a>
-          </div>
-          <div style="border-radius:10px;overflow:hidden;background:#0D0E10">
-            <video controls preload="metadata" style="width:100%;max-height:360px;display:block" src="/api/media/stream?path=${encodeURIComponent(cp.outputPath)}&t=${Date.now()}"></video>
-          </div>
-        </div>` : ''}
+        <div class="stack">
+          ${cp.outputPath ? `<div class="card stack tight" style="border-color:var(--good)">
+            <div class="row" style="flex-wrap:wrap;gap:6px">
+              <div class="min0 grow"><b style="color:var(--good)">最新渲染成片已落盘（可直接播放核对）</b><div class="sub mono clip1" style="font-size:11.5px">${PS.esc(cp.outputPath)}</div></div>
+              <a class="btn s" href="#pub-pack">挑标题 & 封面 ›</a>
+              <a class="btn primary s" href="#pub-confirm">去发布填表 ›</a>
+            </div>
+            <div style="border-radius:10px;overflow:hidden;background:#0D0E10">
+              <video controls preload="metadata" style="width:100%;max-height:320px;display:block" src="/api/media/stream?path=${encodeURIComponent(cp.outputPath)}&t=${Date.now()}"></video>
+            </div>
+          </div>` : hasSource ? `<div class="card stack tight">
+            <div class="row"><b style="font-size:13.5px">待渲染原片核对</b><span class="grow"></span><button type="button" class="btn ghost s" data-cs="import">更换原片</button></div>
+            <div style="border-radius:10px;overflow:hidden;background:#0D0E10">
+              <video controls preload="metadata" style="width:100%;max-height:260px;display:block" src="/api/media/stream?path=${encodeURIComponent(cp.sourceFile)}"></video>
+            </div>
+            <div class="sub" style="font-size:12px;line-height:1.55">确认这是本期要剪的视频后，点左侧主按钮出片；成片完成后会自动写入发布工作台，下一步直接挑 <b>6 动机标题 + 3 比例封面 + 12 平台适配文案</b>。</div>
+          </div>` : `<div class="card stack tight">
+            <b style="font-size:13.5px">渲染完成后将自动衔接下一关</b>
+            <ol class="m0 sub" style="padding-left:18px;line-height:1.85;font-size:12.5px">
+              <li>第 1 步导入你拍好的口播原片并离线转写；</li>
+              <li>第 2 步删掉口误 / 挑前置 Hook / 排动效镜头表；</li>
+              <li>第 3 步一键出片 → 自动送入 <b>发布打包页</b> 出 6 动机标题、3 比例封面与海外英文图文卡。</li>
+            </ol>
+            <div class="row" style="gap:8px;margin-top:4px">
+              <button type="button" class="btn primary s" data-cs="import">去第 1 步导入原片</button>
+              ${scriptBody ? '<button type="button" class="btn s" id="cutOpenPrompter">打开本期提词器开拍</button>' : ''}
+            </div>
+          </div>`}
+        </div>
       </div>`;
     }
 
@@ -1781,6 +1885,15 @@
 
     main.querySelector('#clearCutJob')?.addEventListener('click', () => { cutActiveJob = null; PS.pages.cut(); });
     main.querySelectorAll('[data-cs]').forEach(b => b.onclick = () => { cutStep = b.dataset.cs; PS.pages.cut(); });
+    main.querySelector('#cutOpenPrompter')?.addEventListener('click', () => {
+      if (!scriptBody) return PS.toast('当前选题还没有正文，请先回写稿页', 'warn');
+      PS.modal({
+        title: `全屏提词器 · ${cp.title || '本期口播稿'}`,
+        wide: true,
+        body: `<div class="prompter-screen">${PS.esc(scriptBody).replace(/\n/g, '<br><br>')}</div>`,
+        foot: `<button class="btn primary" data-close>拍完了，关闭并导入原片</button>`,
+      });
+    });
     main.querySelectorAll('[data-cmode]').forEach(b => b.onclick = async () => {
       cp.mode = b.dataset.cmode;
       await syncCutPatch({ mode: cp.mode });

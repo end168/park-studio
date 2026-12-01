@@ -44,6 +44,7 @@ class CutUpdate(BaseModel):
     mode: str | None = None
     shots: list[dict[str, Any]] | None = None
     status: str | None = None
+    reset_media: bool = False
 
 
 class CutImportMediaReq(BaseModel):
@@ -870,6 +871,25 @@ def create_app(db_file: Path | None = None) -> FastAPI:
         hook_idx_json = json.dumps(req.hook_idx) if req.hook_idx is not None else row["hook_idx_json"]
         shots_json = json.dumps(req.shots, ensure_ascii=False) if req.shots is not None else row["shots_json"]
         status = req.status if req.status is not None else row["status"]
+        if req.reset_media:
+            conn.execute(
+                """UPDATE cut_projects
+                   SET title=?, source_file='', duration='', density=?, burn_subs=?,
+                       hook_idx_json='[]', lines_json='[]', shots_json='[]', status='cutting', updated_at=?
+                   WHERE id=?""",
+                (title, density, burn_subs, ts, cut_id),
+            )
+            conn.commit()
+            _save_cut_meta(conn, cut_id, {
+                "srtPath": "",
+                "videoInfo": None,
+                "dropIdx": [],
+                "hasRealTranscript": False,
+                "outputPath": "",
+                "publishFolder": "",
+                **({"mode": req.mode} if req.mode is not None else {}),
+            })
+            return _full_cut(cut_id)
         conn.execute(
             "UPDATE cut_projects SET title=?, density=?, burn_subs=?, hook_idx_json=?, shots_json=?, status=?, updated_at=? WHERE id=?",
             (title, density, burn_subs, hook_idx_json, shots_json, status, ts, cut_id),
