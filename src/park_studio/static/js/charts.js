@@ -9,76 +9,170 @@
     return (m <= 1 ? 1 : m <= 1.5 ? 1.5 : m <= 2 ? 2 : m <= 3 ? 3 : m <= 5 ? 5 : 10) * p;
   };
 
-  PS.drawStackedFans = function (el, followers, activePlats, episodes) {
+  PS.drawStackedFans = function (el, followers, activePlats, episodes, mode = 'delta') {
     if (!el) return;
-    const anyPlat = activePlats[0] || 'douyin';
-    const days = Object.keys(followers[anyPlat] || {}).sort().slice(-24);
-    if (days.length < 2) { el.innerHTML = '<div class="sub">暂无足够历史数据</div>'; return; }
+    // 取所有启用平台的日期并集（不再只看抖音一家导致日期缺失）
+    const daySet = new Set();
+    for (const p of activePlats) {
+      for (const d of Object.keys(followers[p] || {})) daySet.add(d);
+    }
+    const allDays = [...daySet].sort();
+    // 过滤到最近 24 个有记录的日期
+    const days = allDays.slice(-24);
+    if (days.length < 2) {
+      el.innerHTML = '<div class="sub" style="padding:28px 0;text-align:center">暂无足够历史数据（连续采数 2 天以上自动绘出趋势）</div>';
+      return;
+    }
 
     const marks = {};
-    for (const ep of episodes) {
+    for (const ep of (episodes || [])) {
       if (ep.schedule) marks[ep.schedule.slice(0, 10)] = `EP${ep.episode} ${ep.nick}`;
     }
 
-    const W = Math.max(360, el.clientWidth || 540);
-    const H = Math.max(175, el.clientHeight || 188);
-    const L = 40, R = 8, T = 22, B = 22;
-    const pw = W - L - R, ph = H - T - B;
-    const band = pw / days.length;
-    const bw = Math.min(20, Math.max(5, band - 5));
-
-    const rows = days.map((d, idx) => {
-      const prev = idx > 0 ? days[idx - 1] : null;
-      const segs = [];
+    // 遍历所有历史日期维护每家平台“上一次实测值”，确保跨日采数也能算出真实增减（含正增长与掉粉）
+    const lastVal = {};
+    const snapByDay = new Map();
+    for (const d of allDays) {
+      const pos = [];
+      const neg = [];
       for (const p of activePlats) {
         const cur = followers[p]?.[d];
-        const pre = prev ? followers[p]?.[prev] : null;
-        const v = (cur != null && pre != null) ? Math.max(0, cur - pre) : 0;
-        if (v > 0) segs.push({ p, v });
+        if (cur == null) continue;
+        if (lastVal[p] != null) {
+          const diff = cur - lastVal[p];
+          if (diff > 0) pos.push({ p, v: diff });
+          else if (diff < 0) neg.push({ p, v: Math.abs(diff) });
+        }
+        lastVal[p] = cur;
       }
-      return { d, segs, tot: segs.reduce((s, x) => s + x.v, 0) };
-    });
+      const totalNow = activePlats.reduce((s, p) => s + (lastVal[p] || 0), 0);
+      snapByDay.set(d, {
+        d,
+        pos,
+        neg,
+        posTot: pos.reduce((s, x) => s + x.v, 0),
+        negTot: neg.reduce((s, x) => s + x.v, 0),
+        net: pos.reduce((s, x) => s + x.v, 0) - neg.reduce((s, x) => s + x.v, 0),
+        totalNow,
+      });
+    }
 
-    const top = niceMax(Math.max(...rows.map(r => r.tot), 10));
-    const Y = v => T + ph - (v / top) * ph;
+    const rows = days.map(d => snapByDay.get(d)).filter(Boolean);
+    const W = Math.max(360, el.clientWidth || 640);
+    const H = Math.max(185, el.clientHeight || 195);
+    const L = 46, R = 14, T = 22, B = 24;
+    const pw = W - L - R, ph = H - T - B;
 
-    let svg = `<svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="none">`;
-    for (const tk of [0, top / 2, top]) {
+    if (mode === 'total') {
+      const vals = rows.map(r => r.totalNow);
+      const loRaw = Math.min(...vals);
+      const hiRaw = Math.max(...vals);
+      const pad = Math.max(10, Math.round((hiRaw - loRaw) * 0.15) || Math.round(hiRaw * 0.05));
+      const lo = Math.max(0, loRaw - pad);
+      const hi = Math.max(lo + 10, hiRaw + pad);
+      const X = i => L + (rows.length === 1 ? pw / 2 : (i / (rows.length - 1)) * pw);
+      const Y = v => T + ph - ((v - lo) / (hi - lo)) * ph;
+
+      let svg = `<svg viewBox="0 0 ${W} ${H}">`;
+      for (const tk of [lo, Math.round((lo + hi) / 2), hi]) {
+        const y = Y(tk).toFixed(1);
+        svg += `<line x1="${L}" x2="${W - R}" y1="${y}" y2="${y}" stroke="var(--line-soft)" stroke-dasharray="${tk === lo ? '' : '3 3'}"/>`;
+        svg += `<text x="${L - 6}" y="${+y + 4}" text-anchor="end">${PS.kfmt(tk)}</text>`;
+      }
+      const pts = rows.map((r, i) => `${X(i).toFixed(1)},${Y(r.totalNow).toFixed(1)}`).join(' ');
+      svg += `<defs><linearGradient id="totFanGrad" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="var(--accent)" stop-opacity="0.22"/><stop offset="1" stop-color="var(--accent)" stop-opacity="0"/></linearGradient></defs>`;
+      svg += `<polygon points="${X(0).toFixed(1)},${(T + ph).toFixed(1)} ${pts} ${X(rows.length - 1).toFixed(1)},${(T + ph).toFixed(1)}" fill="url(#totFanGrad)"/>`;
+      svg += `<polyline points="${pts}" fill="none" stroke="var(--accent)" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>`;
+
+      const stepLbl = rows.length <= 8 ? 1 : rows.length <= 16 ? 3 : 5;
+      rows.forEach((r, i) => {
+        const cx = X(i), cy = Y(r.totalNow);
+        const tip = `${r.d}\n全平台累计总粉：${PS.fmt(r.totalNow)}\n当日净变化：${PS.sgn(r.net)}`;
+        svg += `<circle cx="${cx.toFixed(1)}" cy="${cy.toFixed(1)}" r="${i === rows.length - 1 ? 4 : 2.6}" fill="var(--accent)" stroke="var(--surface)" stroke-width="1.5" data-tip="${PS.esc(tip)}"/>`;
+        if (i === 0 || i === rows.length - 1 || (i % stepLbl === 0 && rows.length - 1 - i >= 2)) {
+          svg += `<text x="${cx.toFixed(1)}" y="${H - 6}" text-anchor="${i === 0 ? 'start' : i === rows.length - 1 ? 'end' : 'middle'}">${r.d.slice(5)}</text>`;
+        }
+      });
+      svg += '</svg>';
+      el.innerHTML = svg;
+      return;
+    }
+
+    // 每日净增减模式（双向柱状图：向上为各平台涨粉堆叠，向下为掉粉，不再把掉粉抹成空白）
+    const band = pw / rows.length;
+    const bw = Math.min(26, Math.max(6, band - 6));
+    const maxPos = Math.max(...rows.map(r => r.posTot), 0);
+    const maxNeg = Math.max(...rows.map(r => r.negTot), 0);
+    const botVal = maxNeg > 0 ? niceMax(maxNeg) : 0;
+    const minTopForGap = botVal > 0 ? niceMax(Math.max(5, Math.round(botVal * 0.25))) : 10;
+    const topVal = Math.max(maxPos > 0 ? niceMax(maxPos) : 0, minTopForGap);
+    const span = Math.max(1, topVal + botVal);
+    const Y = v => T + ((topVal - v) / span) * ph;
+    const y0 = Y(0);
+
+    let svg = `<svg viewBox="0 0 ${W} ${H}">`;
+    const ticks = botVal > 0 ? [topVal, 0, -botVal] : [topVal, topVal / 2, 0];
+    for (const tk of ticks) {
       const y = Y(tk).toFixed(1);
-      svg += `<line x1="${L}" x2="${W - R}" y1="${y}" y2="${y}" stroke="var(--line-soft)" stroke-dasharray="${tk === 0 ? '' : '3 3'}"/>`;
-      svg += `<text x="${L - 6}" y="${+y + 4}" text-anchor="end">${tk ? '+' : ''}${Math.round(tk)}</text>`;
+      svg += `<line x1="${L}" x2="${W - R}" y1="${y}" y2="${y}" stroke="${tk === 0 ? 'var(--line)' : 'var(--line-soft)'}" stroke-dasharray="${tk === 0 ? '' : '3 3'}"/>`;
+      const lbl = tk > 0 ? `+${Math.round(tk)}` : tk < 0 ? `${Math.round(tk)}` : '0';
+      svg += `<text x="${L - 6}" y="${+y + 4}" text-anchor="end">${lbl}</text>`;
     }
 
     let lastMarkX = -999;
+    const stepLbl = rows.length <= 8 ? 1 : rows.length <= 16 ? 3 : 5;
     rows.forEach((r, i) => {
       const x = L + i * band + (band - bw) / 2;
-      let acc = 0;
-      r.segs.forEach((g, j) => {
-        const y1 = Y(acc), y2 = Y(acc + g.v);
-        const hh = Math.max(1.5, y1 - y2 - (j < r.segs.length - 1 ? 1 : 0));
-        acc += g.v;
+      const cx = x + bw / 2;
+
+      // 向上堆叠：当日涨粉
+      let accP = 0;
+      r.pos.forEach((g, j) => {
+        const y1 = Y(accP), y2 = Y(accP + g.v);
+        const hh = Math.max(2, y1 - y2 - (j < r.pos.length - 1 ? 1 : 0));
+        accP += g.v;
         const col = `var(--p-${g.p}, ${PS.PLATFORMS[g.p]?.color || '#3E63DD'})`;
-        svg += `<rect x="${x.toFixed(1)}" y="${y2.toFixed(1)}" width="${bw.toFixed(1)}" height="${hh.toFixed(1)}" rx="${j === r.segs.length - 1 ? 3 : 1}" fill="${col}" fill-opacity="0.88"/>`;
+        svg += `<rect x="${x.toFixed(1)}" y="${y2.toFixed(1)}" width="${bw.toFixed(1)}" height="${hh.toFixed(1)}" rx="${j === r.pos.length - 1 ? 3 : 1}" fill="${col}" fill-opacity="0.88"/>`;
       });
 
-      const mk = marks[r.d];
-      const cx = x + bw / 2;
-      if (mk) {
-        svg += `<line x1="${cx.toFixed(1)}" x2="${cx.toFixed(1)}" y1="${T - 6}" y2="${T + ph}" stroke="var(--accent)" stroke-opacity="0.55" stroke-dasharray="3 3"/>`;
-        if (cx - lastMarkX > 48) {
-          lastMarkX = cx;
-          const shortMk = mk.split(' ')[0];
-          svg += `<text x="${cx.toFixed(1)}" y="${T - 9}" text-anchor="${i > rows.length - 3 ? 'end' : 'middle'}" style="fill:var(--accent);font-weight:700;font-size:10.5px">${PS.esc(shortMk)}</text>`;
+      // 向下堆叠：当日掉粉（诚实显示，不再变空白）
+      let accN = 0;
+      r.neg.forEach((g, j) => {
+        const y1 = Y(-accN), y2 = Y(-(accN + g.v));
+        const hh = Math.max(2, y2 - y1 - (j < r.neg.length - 1 ? 1 : 0));
+        accN += g.v;
+        svg += `<rect x="${x.toFixed(1)}" y="${y1.toFixed(1)}" width="${bw.toFixed(1)}" height="${hh.toFixed(1)}" rx="${j === r.neg.length - 1 ? 3 : 1}" fill="#e5484d" fill-opacity="0.72"/>`;
+      });
+
+      // 当有变化且柱子较稀疏时直接标出净值数字，不悬停也能看懂
+      if (rows.length <= 16 && (r.posTot > 0 || r.negTot > 0)) {
+        if (r.posTot > 0) {
+          svg += `<text x="${cx.toFixed(1)}" y="${(Y(r.posTot) - 4).toFixed(1)}" text-anchor="middle" style="font-size:10px;fill:var(--good);font-weight:600">+${r.posTot}</text>`;
+        }
+        if (r.negTot > 0) {
+          svg += `<text x="${cx.toFixed(1)}" y="${(Y(-r.negTot) + 11).toFixed(1)}" text-anchor="middle" style="font-size:10px;fill:#e5484d;font-weight:600">-${r.negTot}</text>`;
         }
       }
-      if ((i % 5 === 0 && rows.length - 1 - i >= 4) || i === rows.length - 1) {
-        svg += `<text x="${cx.toFixed(1)}" y="${H - 5}" text-anchor="${i === rows.length - 1 ? 'end' : 'middle'}">${r.d.slice(5)}</text>`;
+
+      const mk = marks[r.d];
+      if (mk) {
+        svg += `<line x1="${cx.toFixed(1)}" x2="${cx.toFixed(1)}" y1="${T - 6}" y2="${T + ph}" stroke="var(--accent)" stroke-opacity="0.45" stroke-dasharray="3 3"/>`;
+        if (cx - lastMarkX > 52) {
+          lastMarkX = cx;
+          const shortMk = mk.split(' ')[0];
+          svg += `<text x="${cx.toFixed(1)}" y="${T - 8}" text-anchor="${i > rows.length - 3 ? 'end' : 'middle'}" style="fill:var(--accent);font-weight:700;font-size:10px">${PS.esc(shortMk)}</text>`;
+        }
+      }
+
+      if (i === 0 || i === rows.length - 1 || (i % stepLbl === 0 && rows.length - 1 - i >= 2)) {
+        svg += `<text x="${cx.toFixed(1)}" y="${H - 5}" text-anchor="${i === 0 ? 'start' : i === rows.length - 1 ? 'end' : 'middle'}">${r.d.slice(5)}</text>`;
       }
 
       const tipLines = [
         `${r.d}${mk ? ' · ' + mk + ' 发布' : ''}`,
-        ...r.segs.map(g => `${PS.PLATFORMS[g.p].name}  +${g.v}`),
-        `当日合计  +${r.tot}`,
+        ...r.pos.map(g => `${PS.PLATFORMS[g.p]?.name || g.p}  +${g.v}`),
+        ...r.neg.map(g => `${PS.PLATFORMS[g.p]?.name || g.p}  -${g.v}`),
+        `当日净变化  ${PS.sgn(r.net)} · 总粉 ${PS.fmt(r.totalNow)}`,
       ].join('\n');
       svg += `<rect x="${(L + i * band).toFixed(1)}" y="${T}" width="${band.toFixed(1)}" height="${ph}" fill="transparent" data-tip="${PS.esc(tipLines)}"/>`;
     });

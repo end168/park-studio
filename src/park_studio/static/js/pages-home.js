@@ -225,7 +225,9 @@
     if (onDone) onDone();
   }
 
-  // ==================== 中控 · 总览（#dashboard · Primary：异常 + 当前推进卡片 + 人话结论；Secondary：总粉曲线 + 各平台趋势） ====================
+  // ==================== 中控 · 总览（#dashboard · Primary：异常 + 当前推进卡片 + 人话结论；Secondary：总粉构成与趋势 + 各平台趋势） ====================
+  let fansChartMode = 'delta'; // delta | total
+
   PS.pages.dashboard = function () {
     const active = PS.activePlats();
     const iss = PS._newsletterIssue;
@@ -239,6 +241,8 @@
     const totToday = pStats.reduce((s, x) => s + x.today, 0);
     const tot7 = pStats.reduce((s, x) => s + x.d7, 0);
     const tot30 = pStats.reduce((s, x) => s + x.d30, 0);
+    const gpCls = n => (n < 0 ? 'neg' : n === 0 ? 'zero' : '');
+    const fanShareList = pStats.filter(x => x.total > 0).sort((a, b) => b.total - a.total);
 
     const insights = (an.insights && an.insights.length) ? an.insights : [
       { cls: 'g', tag: '粉丝', html: `当前全网实测总粉 <b>${PS.fmt(totFans)}</b>，点击右上角「<b>立即采数</b>」即可同步各平台最新粉丝与单期作品播放。` },
@@ -330,17 +334,51 @@
       <div class="dash-sec-label"><span>数据趋势（次要参考）</span></div>
 
       <section class="card">
-        <div class="card-h">
+        <div class="card-h" style="flex-wrap:wrap;gap:8px">
           <h3>全平台总粉丝</h3>
-          <span class="sub">实测数据 · 每日按平台堆叠 · 虚线为发布日</span>
+          <span class="sub">左侧为各平台实测粉丝占比 · 右侧为每日涨粉（向上）与掉粉（向下）</span>
+          <span class="grow"></span>
+          <div class="seg" id="fansModeSeg">
+            <button type="button" class="${fansChartMode === 'delta' ? 'on' : ''}" data-fmode="delta">每日净增减</button>
+            <button type="button" class="${fansChartMode === 'total' ? 'on' : ''}" data-fmode="total">累计总粉丝</button>
+          </div>
         </div>
-        <div class="row" style="align-items:baseline;margin-bottom:10px;flex-wrap:wrap;gap:8px">
-          <div class="kpi-val xl">${PS.fmt(totFans)}</div>
-          <span class="gpill">今日<b>${PS.sgn(totToday)}</b></span>
-          <span class="gpill">7日<b>${PS.sgn(tot7)}</b></span>
-          <span class="gpill">30日<b>${PS.sgn(tot30)}</b></span>
+        <div class="fans-overview-grid">
+          <div class="stack tight">
+            <div class="row" style="align-items:baseline;flex-wrap:wrap;gap:8px">
+              <div class="kpi-val xl">${PS.fmt(totFans)}</div>
+              <span class="gpill ${gpCls(totToday)}">今日<b>${PS.sgn(totToday)}</b></span>
+              <span class="gpill ${gpCls(tot7)}">7日<b>${PS.sgn(tot7)}</b></span>
+              <span class="gpill ${gpCls(tot30)}">30日<b>${PS.sgn(tot30)}</b></span>
+            </div>
+            ${fanShareList.length ? `
+              <div class="fans-share-bar" aria-label="各平台粉丝占比" style="margin-top:6px">
+                ${fanShareList.map(x => {
+                  const pct = totFans ? (x.total / totFans) * 100 : 0;
+                  const col = `var(--p-${x.id}, ${PS.PLATFORMS[x.id]?.color || '#3E63DD'})`;
+                  return `<span class="fans-share-seg" style="width:${Math.max(1.5, pct).toFixed(2)}%;background:${col}" title="${PS.esc(PS.PLATFORMS[x.id]?.name || x.id)}：${PS.fmt(x.total)} (${pct.toFixed(1)}%)"></span>`;
+                }).join('')}
+              </div>
+              <div class="fans-share-list">
+                ${fanShareList.map(x => {
+                  const pct = totFans ? (x.total / totFans) * 100 : 0;
+                  const col = `var(--p-${x.id}, ${PS.PLATFORMS[x.id]?.color || '#3E63DD'})`;
+                  return `<div class="fans-share-item">
+                    <i class="fans-share-dot" style="background:${col}"></i>
+                    <span class="clip1">${PS.esc(PS.PLATFORMS[x.id]?.name || x.id)}</span>
+                    <span class="grow"></span>
+                    <b class="mono">${PS.fmt(x.total)}</b>
+                    <span class="sub mono" style="font-size:11px;min-width:38px;text-align:right">${pct >= 0.1 ? pct.toFixed(1) + '%' : '<0.1%'}</span>
+                  </div>`;
+                }).join('')}
+              </div>
+            ` : '<div class="sub" style="padding:12px 0">尚未采集到各平台粉丝，点击右上角「立即采数」开始记录。</div>'}
+          </div>
+          <div class="stack tight">
+            <div class="chart-box" id="fansChart"></div>
+            <div class="sub" style="font-size:11.5px;text-align:right">${fansChartMode === 'delta' ? '彩色向上柱 = 当日涨粉 · 红色向下柱 = 当日掉粉（悬停柱子查看分平台明细）' : '按所有已采集平台的实测快照累加展示（每日持续采集后趋势更平滑）'}</div>
+          </div>
         </div>
-        <div class="chart-box" id="fansChart"></div>
       </section>
 
       <section>
@@ -370,7 +408,7 @@
             return `<div class="pc" style="${isBroken ? 'border-color:color-mix(in srgb,#e5484d 45%,var(--line))' : ''}">
               <div class="row" style="gap:7px">${PS.plogo(ps.id, 22)}<b style="font-size:13.5px">${p.name}</b><span class="grow"></span>${wTag}<i class="dot ${dotCls}"></i></div>
               <div class="pc-val">${hasFol ? PS.fmt(ps.total) : '–'}</div>
-              <div class="row" style="gap:5px;flex-wrap:wrap">${hasFol ? `<span class="gpill">今<b>${PS.sgn(ps.today)}</b></span><span class="gpill">7日<b>${PS.sgn(ps.d7)}</b></span>` : `<span class="sub" style="font-size:11.5px">${fSync.status === 'never' ? '尚未采集粉丝' : fSync.status === 'not_logged_in' ? '未登录' : '粉丝采集失败'}</span>`}</div>
+              <div class="row" style="gap:5px;flex-wrap:wrap">${hasFol ? `<span class="gpill ${gpCls(ps.today)}">今<b>${PS.sgn(ps.today)}</b></span><span class="gpill ${gpCls(ps.d7)}">7日<b>${PS.sgn(ps.d7)}</b></span>` : `<span class="sub" style="font-size:11.5px">${fSync.status === 'never' ? '尚未采集粉丝' : fSync.status === 'not_logged_in' ? '未登录' : '粉丝采集失败'}</span>`}</div>
               <div class="pc-sp">${PS.sparklineSVG(ps.id, PS.S.followers[ps.id])}</div>
               ${errNote
                 ? `<div class="ps-sync-err clip2" title="${PS.esc(errNote)}">${PS.esc(errNote)}</div>`
@@ -381,7 +419,11 @@
       </section>
     `);
 
-    PS.drawStackedFans(main.querySelector('#fansChart'), PS.S.followers, active, fanMarksEps);
+    PS.drawStackedFans(main.querySelector('#fansChart'), PS.S.followers, active, fanMarksEps, fansChartMode);
+    main.querySelectorAll('[data-fmode]').forEach(b => b.onclick = () => {
+      fansChartMode = b.dataset.fmode;
+      PS.pages.dashboard();
+    });
     main.querySelector('#focusAutopilotBtn')?.addEventListener('click', openAutopilotModal);
     main.querySelector('#focusImportBtn')?.addEventListener('click', openQuickImportModal);
     main.querySelector('#focusGoBtn')?.addEventListener('click', () => goPipelineItem(focusItem));
