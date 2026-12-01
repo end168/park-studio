@@ -1884,7 +1884,7 @@
     };
 
     main.querySelector('#clearCutJob')?.addEventListener('click', () => { cutActiveJob = null; PS.pages.cut(); });
-    main.querySelectorAll('[data-cs]').forEach(b => b.onclick = () => { cutStep = b.dataset.cs; PS.pages.cut(); });
+    main.querySelectorAll('[data-cs]').forEach(b => b.onclick = () => { cutStep = b.dataset.cs; PS.pages.cut(b.dataset.cs); });
     main.querySelector('#cutOpenPrompter')?.addEventListener('click', () => {
       if (!scriptBody) return PS.toast('当前选题还没有正文，请先回写稿页', 'warn');
       PS.modal({
