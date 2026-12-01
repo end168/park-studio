@@ -581,14 +581,26 @@ async def _collect_global_dom_generic(
     url: str,
     host_substr: str,
     link_selector: str,
+    require_url_substr: str = "",
 ) -> list[dict[str, Any]]:
-    """通用海外平台（Instagram / Threads / LinkedIn / Meta / TikTok）已发作品 DOM 采集器。"""
+    """通用海外平台（Instagram / Threads / LinkedIn / Meta / TikTok）已发作品 DOM 采集器（过滤登录页/页脚/他人信息流噪声）。"""
     items: list[dict[str, Any]] = []
+    JUNK_PAT = re.compile(
+        r"(?:©\s*20\d\d|AboutDevelopersCareers|PrivacyCookiesTerms|Meta for Work|Meta Business Suite|"
+        r"English \(US\)|Sign in|Log in|Create new account|^Developer$|^\d+\s*[smhdw]$)",
+        re.I,
+    )
 
     async def fn(sid: str, _tid: str) -> None:
         if not await _wait_origin(client, sid, host_substr, timeout_s=10.0):
             return
         await asyncio.sleep(3.5)
+        cur_url = str(await client.evaluate(sid, "location.href") or "")
+        low_url = cur_url.lower()
+        if any(x in low_url for x in ("/login", "/signin", "accounts/login", "/checkpoint")):
+            return
+        if require_url_substr and require_url_substr.lower() not in low_url:
+            return
         rows = await client.evaluate(
             sid,
             f"""(() => {{
@@ -598,9 +610,9 @@ async def _collect_global_dom_generic(
                 const href = a.href || '';
                 if (!href || seen.has(href)) continue;
                 seen.add(href);
-                const card = a.closest('article, [role="row"], tr, li, div') || a;
+                const card = a.closest('article, [role="row"], tr, li') || a;
                 const txt = (card.innerText || a.innerText || a.getAttribute('aria-label') || '').replace(/\\s+/g, ' ').trim();
-                if (txt.length < 3) continue;
+                if (txt.length < 6) continue;
                 out.push({{ href, text: txt.slice(0, 260) }});
                 if (out.length >= 20) break;
               }}
@@ -610,7 +622,9 @@ async def _collect_global_dom_generic(
         today_s = datetime.now(CN).strftime("%Y-%m-%d")
         for idx, r in enumerate(rows or []):
             href = str(r.get("href") or "")
-            txt = str(r.get("text") or "")
+            txt = str(r.get("text") or "").strip()
+            if not txt or JUNK_PAT.search(txt):
+                continue
             m_views = re.search(r"([\d,.]+\s*[KkMm万]?)\s*(?:views|plays|impressions|播放|浏览)", txt, re.I)
             m_likes = re.search(r"([\d,.]+\s*[KkMm万]?)\s*(?:likes|reactions|赞)", txt, re.I)
             m_comm = re.search(r"([\d,.]+\s*[KkMm万]?)\s*(?:comments|replies|评论)", txt, re.I)
@@ -638,14 +652,16 @@ async def _collect_global_dom_generic(
 async def _collect_instagram(client: cdp.CDPClient) -> list[dict[str, Any]]:
     return await _collect_global_dom_generic(
         client, platform="instagram", url="https://www.instagram.com/", host_substr="instagram.com",
-        link_selector='a[href*="/reel/"], a[href*="/p/"]',
+        link_selector='main a[href*="/reel/"], main a[href*="/p/"]',
+        require_url_substr="/accounts/" if False else "/reels/",
     )
 
 
 async def _collect_threads(client: cdp.CDPClient) -> list[dict[str, Any]]:
     return await _collect_global_dom_generic(
-        client, platform="threads", url="https://www.threads.net/", host_substr="threads.",
+        client, platform="threads", url="https://www.threads.net/profile", host_substr="threads.",
         link_selector='a[href*="/post/"]',
+        require_url_substr="/@",
     )
 
 
@@ -653,13 +669,15 @@ async def _collect_linkedin(client: cdp.CDPClient) -> list[dict[str, Any]]:
     return await _collect_global_dom_generic(
         client, platform="linkedin", url="https://www.linkedin.com/in/me/recent-activity/all/", host_substr="linkedin.com",
         link_selector='a[href*="/feed/update/"], a[href*="/posts/"]',
+        require_url_substr="/recent-activity/",
     )
 
 
 async def _collect_meta(client: cdp.CDPClient) -> list[dict[str, Any]]:
     return await _collect_global_dom_generic(
-        client, platform="meta", url="https://business.facebook.com/latest/posts/published_posts", host_substr="facebook.com",
-        link_selector='a[href*="facebook.com"], a[href*="instagram.com"]',
+        client, platform="meta", url="https://business.facebook.com/latest/posts/published_posts", host_substr="business.facebook.com",
+        link_selector='a[href*="/posts/"], a[href*="/reel/"], a[href*="/videos/"]',
+        require_url_substr="business.facebook.com/latest",
     )
 
 
@@ -667,6 +685,7 @@ async def _collect_tiktok(client: cdp.CDPClient) -> list[dict[str, Any]]:
     return await _collect_global_dom_generic(
         client, platform="tiktok", url="https://www.tiktok.com/tiktokstudio/content", host_substr="tiktok.com",
         link_selector='a[href*="/video/"]',
+        require_url_substr="tiktokstudio",
     )
 
 
@@ -1591,6 +1610,51 @@ def build_analytics(conn: sqlite3.Connection) -> dict[str, Any]:
 
     last_at_row = conn.execute("SELECT v FROM kv WHERE k='last_metrics_at'").fetchone()
 
+    # 6. 目标与触达 KPI（Where we intend to go vs Where I am now）
+    now_cn = datetime.now(CN)
+    today_dt = now_cn.date()
+    week_start_dt = today_dt - timedelta(days=today_dt.weekday())  # 本周一
+    week_end_dt = week_start_dt + timedelta(days=6)
+    day_30_ago = (today_dt - timedelta(days=30)).isoformat()
+    week_start_s = week_start_dt.isoformat()
+
+    # 按单期计算本周已发条数 & 过去 30 天触达（只统计真实已发且带日期的作品）
+    weekly_eps = [e for e in episodes if (e.get("published_at") or "") >= week_start_s]
+    eps_30d = [e for e in episodes if (e.get("published_at") or "") >= day_30_ago]
+    reach_30d = sum(int(w.get("views") or 0) for w in works if (w.get("published_at") or "") >= day_30_ago)
+
+    # 距上次发布的天数
+    pub_dates = sorted([e["published_at"] for e in episodes if len(str(e.get("published_at") or "")) >= 10], reverse=True)
+    last_pub_date = pub_dates[0][:10] if pub_dates else ""
+    days_since_last: int | None = None
+    if last_pub_date:
+        try:
+            days_since_last = max(0, (today_dt - datetime.strptime(last_pub_date, "%Y-%m-%d").date()).days)
+        except Exception:
+            days_since_last = None
+
+    # 实测单期均触达 & 中位触达（只用有播放量的期次算，避免无阅读量字段的图文拉低均值）
+    ep_views_nonzero = [int(e["views"]) for e in episodes if int(e.get("views") or 0) > 0]
+    avg_reach_ep = int(round(sum(ep_views_nonzero) / len(ep_views_nonzero))) if ep_views_nonzero else 0
+    med_reach_ep = int(round(median(ep_views_nonzero))) if ep_views_nonzero else 0
+
+    recent_reach_series = [
+        {
+            "date": (e.get("published_at") or "")[:10],
+            "nick": e["nick"],
+            "title": e["title"],
+            "views": int(e["views"]),
+            "platformCount": int(e["platformCount"]),
+        }
+        for e in reversed(episodes[:16])
+        if int(e.get("views") or 0) > 0
+    ]
+
+    platform_views = {
+        pid: sum(int(w.get("views") or 0) for w in works if w["platform"] == pid)
+        for pid in platforms.PLAT_ORDER
+    }
+
     return {
         "hasLiveWorks": len(works) > 0,
         "totalWorks": len(works),
@@ -1601,6 +1665,20 @@ def build_analytics(conn: sqlite3.Connection) -> dict[str, Any]:
         "platformCounts": {
             pid: sum(1 for w in works if w["platform"] == pid)
             for pid in platforms.PLAT_ORDER
+        },
+        "platformViews": platform_views,
+        "goals": {
+            "weeklyPublished": len(weekly_eps),
+            "weekStart": week_start_s,
+            "weekRangeLabel": f"{week_start_dt.strftime('%m-%d')} ~ {week_end_dt.strftime('%m-%d')}",
+            "daysSinceLastPublish": days_since_last,
+            "lastPublishDate": last_pub_date,
+            "reach30d": reach_30d,
+            "episodes30d": len(eps_30d),
+            "reachAllTime": tot_all_views,
+            "avgReachPerEp": avg_reach_ep,
+            "medianReachPerEp": med_reach_ep,
+            "recentReachSeries": recent_reach_series,
         },
         "episodes": episodes[:20],
         "works": works[:60],

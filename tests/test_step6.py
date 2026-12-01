@@ -330,6 +330,38 @@ def test_v051_pipeline_recycle_bin_restore_and_purge_clean_slate(tmp_path: Path,
     assert p3["counts"]["trash"] == 0
 
 
+def test_v051_goals_weekly_kpi_and_30d_reach(tmp_path: Path, monkeypatch) -> None:
+    """首页目标与进度正确计算本周发布条数、过去 30 天触达、单期均触达与各平台播放量。"""
+    from datetime import datetime, timedelta
+    monkeypatch.setenv("PARK_STUDIO_DATA", str(tmp_path / "data"))
+    config.save_config({"obsidianPath": str(tmp_path / "empty")})
+    db_path = tmp_path / "data" / "studio.db"
+    client = TestClient(app_mod.create_app(db_path))
+
+    today = datetime.now(metrics.CN).date()
+    today_s = today.isoformat()
+    old_s = (today - timedelta(days=45)).isoformat()
+    conn = db.connect(db_path)
+    metrics.upsert_works(conn, [
+        {"platform": "douyin", "work_id": "w1", "title": "本周第一条视频", "published_at": today_s, "published_ts": int(datetime.now(metrics.CN).timestamp()), "views": 80000, "likes": 1200},
+        {"platform": "channels", "work_id": "w1c", "title": "本周第一条视频", "published_at": today_s, "published_ts": int(datetime.now(metrics.CN).timestamp()), "views": 20000, "likes": 300},
+        {"platform": "douyin", "work_id": "w2", "title": "45天前老视频", "published_at": old_s, "published_ts": int((datetime.now(metrics.CN) - timedelta(days=45)).timestamp()), "views": 50000, "likes": 800},
+    ])
+    conn.close()
+
+    boot = client.get("/api/bootstrap").json()
+    assert boot["config"]["weeklyVideoGoal"] == 3
+    assert boot["config"]["reach30dGoal"] == 1000000
+    g = boot["analytics"]["goals"]
+    assert g["weeklyPublished"] == 1
+    assert g["reach30d"] == 100000
+    assert g["reachAllTime"] == 150000
+    assert g["avgReachPerEp"] == 75000
+    assert boot["analytics"]["platformViews"]["douyin"] == 130000
+    assert boot["analytics"]["platformViews"]["channels"] == 20000
+
+
+
 
 
 

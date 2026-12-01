@@ -181,6 +181,59 @@
     el.innerHTML = svg;
   };
 
+  // 单期全平台实测触达（播放量）柱状图（标出均播虚线，10 万+ 爆款高亮）
+  PS.drawEpisodeReach = function (el, series, avgReach = 0) {
+    if (!el) return;
+    const rows = Array.isArray(series) ? series.filter(x => (x.views || 0) > 0) : [];
+    if (!rows.length) {
+      el.innerHTML = '<div class="sub" style="padding:28px 0;text-align:center">暂无作品实测播放数据，点右上角「立即采数」拉取抖音 / 视频号 / B站 / YouTube 播放量。</div>';
+      return;
+    }
+    const W = Math.max(360, el.clientWidth || 640);
+    const H = Math.max(185, el.clientHeight || 195);
+    const L = 48, R = 14, T = 22, B = 24;
+    const pw = W - L - R, ph = H - T - B;
+    const band = pw / rows.length;
+    const bw = Math.min(28, Math.max(8, band - 7));
+    const maxV = niceMax(Math.max(...rows.map(r => r.views || 0), avgReach || 10000));
+    const Y = v => T + ph - (Math.min(v, maxV) / maxV) * ph;
+
+    let svg = `<svg viewBox="0 0 ${W} ${H}">`;
+    for (const tk of [0, maxV / 2, maxV]) {
+      const y = Y(tk).toFixed(1);
+      svg += `<line x1="${L}" x2="${W - R}" y1="${y}" y2="${y}" stroke="${tk === 0 ? 'var(--line)' : 'var(--line-soft)'}" stroke-dasharray="${tk === 0 ? '' : '3 3'}"/>`;
+      svg += `<text x="${L - 6}" y="${+y + 4}" text-anchor="end">${tk ? PS.kfmt(tk) : '0'}</text>`;
+    }
+    if (avgReach > 0) {
+      const ay = Y(avgReach).toFixed(1);
+      svg += `<line x1="${L}" x2="${W - R}" y1="${ay}" y2="${ay}" stroke="var(--accent)" stroke-dasharray="4 4" stroke-opacity="0.65"/>`;
+      svg += `<text x="${W - R - 2}" y="${(+ay - 5).toFixed(1)}" text-anchor="end" style="fill:var(--accent);font-size:10.5px;font-weight:600">单期均触达 ${PS.kfmt(avgReach)}</text>`;
+    }
+
+    const stepLbl = rows.length <= 8 ? 1 : rows.length <= 14 ? 2 : 3;
+    rows.forEach((r, i) => {
+      const x = L + i * band + (band - bw) / 2;
+      const cx = x + bw / 2;
+      const y2 = Y(r.views);
+      const hh = Math.max(2, T + ph - y2);
+      const isHit = r.views >= 100000;
+      const fill = isHit ? 'var(--accent)' : 'var(--ink)';
+      const op = isHit ? '0.92' : '0.68';
+      svg += `<rect x="${x.toFixed(1)}" y="${y2.toFixed(1)}" width="${bw.toFixed(1)}" height="${hh.toFixed(1)}" rx="3" fill="${fill}" fill-opacity="${op}"/>`;
+      if (rows.length <= 12 && (isHit || i === rows.length - 1)) {
+        svg += `<text x="${cx.toFixed(1)}" y="${(y2 - 4).toFixed(1)}" text-anchor="middle" style="font-size:10px;fill:${isHit ? 'var(--accent)' : 'var(--ink-2)'};font-weight:600">${PS.kfmt(r.views)}</text>`;
+      }
+      if (i === 0 || i === rows.length - 1 || (i % stepLbl === 0 && rows.length - 1 - i >= 2)) {
+        svg += `<text x="${cx.toFixed(1)}" y="${H - 5}" text-anchor="${i === 0 ? 'start' : i === rows.length - 1 ? 'end' : 'middle'}">${(r.date || '').slice(5) || `#${i + 1}`}</text>`;
+      }
+      const tip = `${r.date || '近期'} · 《${r.title}》\n全平台实测触达：${PS.fmt(r.views)} 播放（${r.platformCount} 个平台）`;
+      svg += `<rect x="${(L + i * band).toFixed(1)}" y="${T}" width="${band.toFixed(1)}" height="${ph}" fill="transparent" data-tip="${PS.esc(tip)}"/>`;
+    });
+
+    svg += '</svg>';
+    el.innerHTML = svg;
+  };
+
   PS.sparklineSVG = function (platId, seriesMap) {
     const days = Object.keys(seriesMap || {}).sort().slice(-30);
     if (days.length < 3) return '';

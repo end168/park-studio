@@ -23,6 +23,8 @@ DEFAULT_CONFIG: dict[str, Any] = {
     "teardownModules": ["mainline", "opening", "segments", "angles7"],
     "teardownCustomPrompt": "",
     "onboardingDone": False,
+    "weeklyVideoGoal": 3,           # 每周目标发布条数 KPI
+    "reach30dGoal": 1000000,        # 30 天目标触达人数（全平台播放量）
     "uiLang": "auto",               # auto | zh | en
     "platformStrategy": {
         "douyin":    {"lang": "zh", "format": "video"},

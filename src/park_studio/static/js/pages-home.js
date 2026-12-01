@@ -225,8 +225,8 @@
     if (onDone) onDone();
   }
 
-  // ==================== 中控 · 总览（#dashboard · Primary：异常 + 当前推进卡片 + 人话结论；Secondary：总粉构成与趋势 + 各平台趋势） ====================
-  let fansChartMode = 'delta'; // delta | total
+  // ==================== 中控 · 总览（#dashboard：异常 + [当前推进 | 目标与进度] + 数据趋势 + 各平台趋势） ====================
+  let fansChartMode = 'reach'; // reach | delta | total
 
   PS.pages.dashboard = function () {
     const active = PS.activePlats();
@@ -235,6 +235,7 @@
 
     const an = PS.S.analytics || {};
     const realEps = an.episodes || [];
+    const goals = an.goals || {};
 
     const pStats = active.map(id => ({ id, ...PS.fanStats(id) }));
     const totFans = pStats.reduce((s, x) => s + x.total, 0);
@@ -244,9 +245,28 @@
     const gpCls = n => (n < 0 ? 'neg' : n === 0 ? 'zero' : '');
     const fanShareList = pStats.filter(x => x.total > 0).sort((a, b) => b.total - a.total);
 
-    const insights = (an.insights && an.insights.length) ? an.insights : [
-      { cls: 'g', tag: '粉丝', html: `当前全网实测总粉 <b>${PS.fmt(totFans)}</b>，点击右上角「<b>立即采数</b>」即可同步各平台最新粉丝与单期作品播放。` },
-    ];
+    // 目标与进度（Where we intend to go vs Where I am now）
+    const weeklyGoal = Math.max(1, Number(PS.S.settings.weeklyVideoGoal || 3));
+    const reachGoal = Math.max(10000, Number(PS.S.settings.reach30dGoal || 1000000));
+    const weeklyDone = Number(goals.weeklyPublished || 0);
+    const weeklyMet = weeklyDone >= weeklyGoal;
+    const weeklyLeft = Math.max(0, weeklyGoal - weeklyDone);
+    const daysSince = goals.daysSinceLastPublish;
+    const reach30d = Number(goals.reach30d || 0);
+    const reachAll = Number(goals.reachAllTime || 0);
+    const avgReach = Number(goals.avgReachPerEp || 0);
+    const medReach = Number(goals.medianReachPerEp || 0);
+    const reachPct = Math.min(100, Math.round((reach30d / reachGoal) * 1000) / 10);
+    const needByAvg = avgReach > 0 ? Math.ceil(reachGoal / avgReach) : null;
+    const needByMed = medReach > 0 ? Math.ceil(reachGoal / medReach) : null;
+    const needAt100k = Math.max(1, Math.ceil(reachGoal / 100000));
+
+    const platViewsMap = an.platformViews || {};
+    const viewPlatsSummary = active
+      .filter(pid => (platViewsMap[pid] || 0) > 0)
+      .sort((a, b) => (platViewsMap[b] || 0) - (platViewsMap[a] || 0))
+      .map(pid => `${PS.PLATFORMS[pid]?.name || pid} ${PS.kfmt(platViewsMap[pid])}`)
+      .join(' · ');
 
     const fanMarksEps = realEps.map(e => ({ episode: e.index, nick: e.nick, schedule: e.published_at || '' }));
 
@@ -295,6 +315,16 @@
       </div>
     `;
 
+    const slotCount = Math.min(7, weeklyGoal);
+    const weekSlotsHtml = Array.from({ length: slotCount }, (_, i) =>
+      `<span class="goal-slot ${i < weeklyDone ? 'hit' : ''}">${i < weeklyDone ? '✓' : i + 1}</span>`
+    ).join('');
+    const weekStatusPill = weeklyMet
+      ? `<span class="pill good">✓ 本周 KPI 已达标</span>`
+      : weeklyDone > 0
+        ? `<span class="pill accent">本周还差 ${weeklyLeft} 条 · 继续推进</span>`
+        : `<span class="pill warn">本周未达标 · 还差 ${weeklyLeft} 条${daysSince != null ? `（已停更 ${daysSince} 天）` : ''}</span>`;
+
     const main = PS.shell('dashboard', [['中控', '#dashboard'], ['总览', '#dashboard']], `
       <div class="ph">
         <div>
@@ -317,29 +347,52 @@
           ${focusCardBody}
         </div>
 
-        <div class="card">
-          <div class="card-h">
-            <div class="row" style="gap:8px;flex-wrap:wrap">
-              <h3>人话结论</h3>
-              <span class="pill" style="font-size:11px;padding:1px 8px">全网总粉 <b>${PS.fmt(totFans)}</b></span>
-            </div>
-            <a class="sub" href="#review">看复盘与作品分析 ›</a>
+        <div class="card goal-card">
+          <div class="card-h" style="margin-bottom:0">
+            <h3>目标与进度（去向 vs 现状）</h3>
+            <button type="button" class="btn ghost s" id="editGoalsBtn" style="height:24px;padding:0 8px;font-size:12px">⚙ 改目标</button>
           </div>
-          <div class="ins-list">
-            ${insights.map(i => `<div class="ins-item"><em class="${i.cls}">${i.tag}</em><div>${i.html}</div></div>`).join('')}
+
+          <div class="goal-block">
+            <div class="row" style="gap:8px;flex-wrap:wrap">
+              <b style="font-size:13px">① 每周发布 KPI</b>
+              <span class="sub mono" style="font-size:11.5px">${PS.esc(goals.weekRangeLabel || '本周')}</span>
+              <span class="grow"></span>
+              ${weekStatusPill}
+            </div>
+            <div class="row" style="gap:12px;align-items:center;flex-wrap:wrap">
+              <span class="mono" style="font-size:22px;font-weight:800;letter-spacing:-.02em">${weeklyDone} <span class="sub" style="font-size:13px;font-weight:600">/ ${weeklyGoal} 条</span></span>
+              <div class="goal-slots">${weekSlotsHtml}</div>
+              <span class="grow"></span>
+              <span class="sub" style="font-size:11.5px">${goals.lastPublishDate ? `最近发布：${PS.esc(goals.lastPublishDate)}` : '尚未采到发布记录'}</span>
+            </div>
+          </div>
+
+          <div class="goal-block">
+            <div class="row" style="gap:8px;flex-wrap:wrap">
+              <b style="font-size:13px">② 过去 30 天触达（全平台播放）</b>
+              <span class="grow"></span>
+              <span class="mono" style="font-size:12.5px;font-weight:700;color:${reachPct >= 100 ? 'var(--good)' : 'var(--ink)'}">${PS.kfmt(reach30d)} / ${PS.kfmt(reachGoal)}（${reachPct}%）</span>
+            </div>
+            <div class="goal-prog-track"><div class="goal-prog-fill ${reachPct >= 100 ? 'good' : ''}" style="width:${Math.max(reach30d > 0 ? 3 : 0, reachPct)}%"></div></div>
+            <div class="goal-formula">
+              ${avgReach > 0
+                ? `倒推公式：当前单期均触达 <b>${PS.kfmt(avgReach)}</b>（中位 <b>${PS.kfmt(medReach)}</b>）→ 达成 <b>${PS.kfmt(reachGoal)}</b> 需发 <b>${needByAvg}</b> 条；若单条打到 <b>10万</b> 触达，只需发 <b>${needAt100k}</b> 条。`
+                : `设定 30 天触达目标 <b>${PS.kfmt(reachGoal)}</b>：若单条做到 <b>10万</b> 触达，只需发 <b>${needAt100k}</b> 条。`}
+              <div class="sub" style="font-size:11px;margin-top:3px">历史实测累计触达 <b>${PS.kfmt(reachAll)}</b>${viewPlatsSummary ? `（${PS.esc(viewPlatsSummary)}）` : ''}</div>
+            </div>
           </div>
         </div>
       </section>
 
-      <div class="dash-sec-label"><span>数据趋势（次要参考）</span></div>
-
       <section class="card">
         <div class="card-h" style="flex-wrap:wrap;gap:8px">
-          <h3>全平台总粉丝</h3>
-          <span class="sub">左侧为各平台实测粉丝占比 · 右侧为每日涨粉（向上）与掉粉（向下）</span>
+          <h3>数据趋势</h3>
+          <span class="sub">左：全平台粉丝构成（${PS.fmt(totFans)}） · 右：${fansChartMode === 'reach' ? '每期全平台实测触达（播放量）' : fansChartMode === 'delta' ? '每日涨粉（向上）与掉粉（向下）' : '全平台累计总粉丝'}</span>
           <span class="grow"></span>
           <div class="seg" id="fansModeSeg">
-            <button type="button" class="${fansChartMode === 'delta' ? 'on' : ''}" data-fmode="delta">每日净增减</button>
+            <button type="button" class="${fansChartMode === 'reach' ? 'on' : ''}" data-fmode="reach">每期触达</button>
+            <button type="button" class="${fansChartMode === 'delta' ? 'on' : ''}" data-fmode="delta">每日涨掉粉</button>
             <button type="button" class="${fansChartMode === 'total' ? 'on' : ''}" data-fmode="total">累计总粉丝</button>
           </div>
         </div>
@@ -376,7 +429,7 @@
           </div>
           <div class="stack tight">
             <div class="chart-box" id="fansChart"></div>
-            <div class="sub" style="font-size:11.5px;text-align:right">${fansChartMode === 'delta' ? '彩色向上柱 = 当日涨粉 · 红色向下柱 = 当日掉粉（悬停柱子查看分平台明细）' : '按所有已采集平台的实测快照累加展示（每日持续采集后趋势更平滑）'}</div>
+            <div class="sub" style="font-size:11.5px;text-align:right">${fansChartMode === 'reach' ? '柱子 = 每期跨平台实测播放量 · 高亮柱 = 10万+ 爆款 · 悬停查看标题' : fansChartMode === 'delta' ? '彩色向上柱 = 当日涨粉 · 红色向下柱 = 当日掉粉（悬停查看分平台明细）' : '按所有已采集平台的实测快照累加展示'}</div>
           </div>
         </div>
       </section>
@@ -390,6 +443,7 @@
           ${pStats.map(ps => {
             const p = PS.PLATFORMS[ps.id], st = PS.S.platformStatus[ps.id] || { state: 'warn' };
             const wc = an.platformCounts?.[ps.id] || 0;
+            const pv = platViewsMap[ps.id] || 0;
             const hasFol = Object.keys(PS.S.followers[ps.id] || {}).length > 0;
             const fSync = PS.platSyncInfo(ps.id, 'followers');
             const wSync = PS.platSyncInfo(ps.id, 'works');
@@ -402,7 +456,7 @@
                 ? `<span class="pill warn" style="font-size:10px;padding:0 5px" title="${PS.esc(wSync.detail)}">⚠ 采数失败</span>`
                 : wSync.status === 'not_logged_in'
                   ? '<span class="pill wait" style="font-size:10px;padding:0 5px">未登录</span>'
-                  : (wc ? `<span class="sub" style="font-size:11px">${wc} 作品</span>` : '<span class="sub" style="font-size:10.5px">未采作品</span>');
+                  : (wc ? `<span class="sub" style="font-size:11px">${wc} 作品${pv > 0 ? ` · 播 ${PS.kfmt(pv)}` : ''}</span>` : '<span class="sub" style="font-size:10.5px">未采作品</span>');
             const tsText = fSync.lastSuccessAt || wSync.lastSuccessAt || fSync.lastTry || wSync.lastTry;
             const errNote = isBroken ? (wSync.status === 'error' ? wSync.detail : fSync.detail) : (notLogged ? '未登录，点系统页扫码' : '');
             return `<div class="pc" style="${isBroken ? 'border-color:color-mix(in srgb,#e5484d 45%,var(--line))' : ''}">
@@ -419,10 +473,57 @@
       </section>
     `);
 
-    PS.drawStackedFans(main.querySelector('#fansChart'), PS.S.followers, active, fanMarksEps, fansChartMode);
+    if (fansChartMode === 'reach') {
+      PS.drawEpisodeReach(main.querySelector('#fansChart'), goals.recentReachSeries || [], avgReach);
+    } else {
+      PS.drawStackedFans(main.querySelector('#fansChart'), PS.S.followers, active, fanMarksEps, fansChartMode);
+    }
     main.querySelectorAll('[data-fmode]').forEach(b => b.onclick = () => {
       fansChartMode = b.dataset.fmode;
       PS.pages.dashboard();
+    });
+    main.querySelector('#editGoalsBtn')?.addEventListener('click', () => {
+      PS.modal({
+        title: '设定我的发布 KPI 与 30 天触达目标',
+        body: `<div class="stack">
+          <div>
+            <label class="sub" style="display:block;margin-bottom:4px">每周至少发布（条 / 周）</label>
+            <input type="number" id="gWeeklyIn" min="1" max="30" value="${weeklyGoal}">
+          </div>
+          <div>
+            <label class="sub" style="display:block;margin-bottom:4px">30 天全平台总触达目标（播放量）</label>
+            <input type="number" id="gReachIn" min="10000" step="50000" value="${reachGoal}">
+            <div class="row" style="gap:6px;margin-top:6px;flex-wrap:wrap">
+              ${[[100000, '10万'], [300000, '30万'], [500000, '50万'], [1000000, '100万'], [3000000, '300万']].map(([v, lab]) =>
+                `<button type="button" class="btn s" data-gpreset="${v}">${lab}</button>`
+              ).join('')}
+            </div>
+          </div>
+        </div>`,
+        foot: `<button class="btn" data-close>取消</button><button class="btn primary" id="gSaveBtn">保存目标</button>`,
+        onOpen(mb, close) {
+          mb.querySelectorAll('[data-gpreset]').forEach(b => b.onclick = () => {
+            mb.querySelector('#gReachIn').value = b.dataset.gpreset;
+          });
+          mb.querySelector('#gSaveBtn').onclick = async e => {
+            const w = Math.max(1, parseInt(mb.querySelector('#gWeeklyIn').value, 10) || 3);
+            const r = Math.max(10000, parseInt(mb.querySelector('#gReachIn').value, 10) || 1000000);
+            e.currentTarget.disabled = true;
+            try {
+              await PS.api('PUT', '/api/settings', { weeklyVideoGoal: w, reach30dGoal: r });
+              PS.S.settings.weeklyVideoGoal = w;
+              PS.S.settings.reach30dGoal = r;
+              PS.save();
+              close();
+              PS.toast(`目标已保存：每周 ${w} 条 · 30 天触达 ${PS.kfmt(r)} ✓`, 'good');
+              PS.pages.dashboard();
+            } catch (err) {
+              PS.toast(err.message || '保存失败', 'warn');
+              e.currentTarget.disabled = false;
+            }
+          };
+        },
+      });
     });
     main.querySelector('#focusAutopilotBtn')?.addEventListener('click', openAutopilotModal);
     main.querySelector('#focusImportBtn')?.addEventListener('click', openQuickImportModal);
