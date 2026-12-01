@@ -151,3 +151,34 @@ def test_v051_clients_crud_site_validation_and_doctor(tmp_path: Path, monkeypatc
 
     # doctor 自检在当前环境返回 0
     assert server.cmd_doctor(port=19876) == 0
+
+
+def test_v051_materials_make_previews_resolution(tmp_path: Path, monkeypatch) -> None:
+    """做视频 124 款模板从 make-previews 目录解析 .webp 缩略图与 .mp4 样片，且拒绝路径穿越。"""
+    monkeypatch.setenv("PARK_STUDIO_DATA", str(tmp_path / "data"))
+    cdir = tmp_path / "catalog"
+    mpdir = tmp_path / "make-previews"
+    cdir.mkdir()
+    mpdir.mkdir()
+    (cdir / "make.json").write_text(
+        json.dumps([{"id": "lemo-blueprint", "use": "知识讲解", "name": "蓝图", "en": "Blueprint", "sum": "工程蓝图"}]),
+        encoding="utf-8",
+    )
+    (mpdir / "lemo-blueprint.webp").write_bytes(b"RIFF....WEBP")
+    (mpdir / "lemo-blueprint.mp4").write_bytes(b"\x00\x00\x00\x18ftypmp42")
+    config.save_config({"catalogDir": str(cdir), "makePreviewsDir": str(mpdir)})
+
+    client = TestClient(app_mod.create_app(tmp_path / "data" / "studio.db"))
+    r = client.get("/api/materials?kind=video&limit=10")
+    assert r.status_code == 200
+    it = r.json()["items"][0]
+    assert it["preview"] == "/api/materials/asset?folder=make-previews&file=lemo-blueprint.webp"
+    assert it["video"] == "/api/materials/asset?folder=make-previews&file=lemo-blueprint.mp4"
+
+    a1 = client.get(it["preview"])
+    assert a1.status_code == 200 and a1.content.startswith(b"RIFF")
+    a2 = client.get(it["video"])
+    assert a2.status_code == 200
+    bad = client.get("/api/materials/asset?folder=make-previews&file=../secret.txt")
+    assert bad.status_code == 404
+

@@ -723,7 +723,7 @@ def create_app(db_file: Path | None = None) -> FastAPI:
 
     # ---------- 视觉素材库（四大类：图片 / 视频动效 / 做视频 / 视频案例 2,656+） ----------
     @app.get("/api/materials")
-    def api_materials(kind: str = "image", cat: str = "", q: str = "", offset: int = 0, limit: int = 48) -> dict[str, Any]:
+    def api_materials(kind: str = "image", cat: str = "", q: str = "", offset: int = 0, limit: int = 72) -> dict[str, Any]:
         cfg = config.load_config()
         return materials.get_materials(kind=kind, cat=cat, q=q, offset=offset, limit=limit, cfg=cfg)
 
@@ -733,7 +733,7 @@ def create_app(db_file: Path | None = None) -> FastAPI:
         target = materials.resolve_asset(folder, file, cfg=cfg)
         if target is None:
             raise HTTPException(404, "素材预览不存在")
-        return FileResponse(target)
+        return FileResponse(target, headers={"Cache-Control": "public, max-age=86400"})
 
     # ---------- Obsidian 知识库文件夹总览与检索（替代零散「说过的话」） ----------
     @app.get("/api/kb/folders")

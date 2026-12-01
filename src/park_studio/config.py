@@ -52,6 +52,7 @@ DEFAULT_CONFIG: dict[str, Any] = {
     "kbEnabledFolders": [],
     "catalogDir": "",
     "catalogStaticDir": "",
+    "makePreviewsDir": "",
     "devRepos": [],
     "positioningFile": "",
     "profileFile": "",

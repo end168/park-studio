@@ -973,12 +973,14 @@
 
   PS.pages.chai = function () { return PS.pages.feed(); };
 
-  // ==================== 视觉素材库（三大类：图片 / 视频动效 / 做视频） ====================
+  // ==================== 视觉素材库（四大类：图片 / 视频动效 / 做视频 / 视频案例） ====================
   let matKind = 'image';
   let matCat = '';
   let matQ = '';
   let matTopic = '';
   let matOffset = 0;
+  let matDensity = localStorage.getItem('ps:matDensity') || 'compact';
+  const MAT_PAGE_SIZE = 72;
 
   PS.pages.materials = async function (sub) {
     if (['image', 'motion', 'video', 'cases'].includes(sub)) {
@@ -986,22 +988,25 @@
     }
     let data = PS.S.materials;
     try {
-      data = await PS.api('GET', `/api/materials?kind=${encodeURIComponent(matKind)}&cat=${encodeURIComponent(matCat)}&q=${encodeURIComponent(matQ)}&offset=${matOffset}&limit=48`);
+      data = await PS.api('GET', `/api/materials?kind=${encodeURIComponent(matKind)}&cat=${encodeURIComponent(matCat)}&q=${encodeURIComponent(matQ)}&offset=${matOffset}&limit=${MAT_PAGE_SIZE}`);
       PS.S.materials = data;
     } catch (e) {}
-    data = data || { kind: matKind, counts: { image: 0, motion: 0, video: 0, cases: 0, all: 0 }, total: 0, offset: 0, limit: 48, hasMore: false, categories: [], items: [] };
+    data = data || { kind: matKind, counts: { image: 0, motion: 0, video: 0, cases: 0, all: 0 }, total: 0, offset: 0, limit: MAT_PAGE_SIZE, hasMore: false, categories: [], items: [] };
     const counts = data.counts || { image: 0, motion: 0, video: 0, cases: 0, all: 0 };
     const totalAll = counts.all || (counts.image + counts.motion + counts.video + (counts.cases || 0));
     const fillVar = txt => {
       if (!matTopic.trim()) return txt || '';
       return String(txt || '').replace(/\{topic\}|\{script\}/g, matTopic.trim());
     };
+    const gridCls = matDensity === 'ultra' ? 'mat-grid ultra' : matDensity === 'large' ? 'mat-grid large' : 'mat-grid';
+    const pageNow = Math.floor((data.offset || 0) / MAT_PAGE_SIZE) + 1;
+    const pageTotal = Math.max(1, Math.ceil((data.total || 0) / MAT_PAGE_SIZE));
 
     const main = PS.shell('materials', [['剪辑工作台', '#cut'], ['视觉素材库', '#materials']], `
       <div class="ph">
         <div>
           <h1>视觉素材库（共 ${totalAll.toLocaleString()} 款）</h1>
-          <p>四大类全量即拿即用：图片风格（${counts.image}）、视频动效与场景卡（${counts.motion}）、做视频方法（${counts.video}）、真实爆款视频案例（${(counts.cases || 0).toLocaleString()}）。</p>
+          <p>四大类全量即拿即用：图片风格（${counts.image}）、视频动效与场景卡（${counts.motion}）、做视频模板（${counts.video}，悬停播样片）、真实爆款案例（${(counts.cases || 0).toLocaleString()}）。</p>
         </div>
         <div class="acts">
           <div class="seg" style="flex-wrap:wrap">
@@ -1013,49 +1018,64 @@
         </div>
       </div>
 
-      <div class="card row" style="padding:10px 14px;flex-wrap:wrap;gap:10px">
-        <input type="search" id="matSearch" value="${PS.esc(matQ)}" placeholder="搜索风格名、作者、模型或关键词…" style="max-width:240px">
-        <input type="text" id="matTopicIn" value="${PS.esc(matTopic)}" placeholder="填入你的主题（自动替换提示词里的 {topic} / {script}）" class="grow" style="min-width:220px">
-        <span class="sub" style="font-size:12px">命中 ${data.total.toLocaleString()} 款 · 第 ${Math.floor((data.offset || 0) / 48) + 1} / ${Math.max(1, Math.ceil(data.total / 48))} 页</span>
+      <div class="card row" style="padding:9px 12px;flex-wrap:wrap;gap:8px">
+        <input type="search" id="matSearch" value="${PS.esc(matQ)}" placeholder="搜索风格名、作者、模型或关键词…" style="max-width:220px">
+        <input type="text" id="matTopicIn" value="${PS.esc(matTopic)}" placeholder="填入你的主题（自动替换提示词里的 {topic} / {script}）" class="grow" style="min-width:200px">
+        <div class="seg" id="matDensitySeg" title="切换每行缩略图密度">
+          <button type="button" class="${matDensity === 'ultra' ? 'on' : ''}" data-md="ultra">极密</button>
+          <button type="button" class="${matDensity === 'compact' ? 'on' : ''}" data-md="compact">紧凑</button>
+          <button type="button" class="${matDensity === 'large' ? 'on' : ''}" data-md="large">大图</button>
+        </div>
+        <span class="sub" style="font-size:12px;white-space:nowrap">命中 ${data.total.toLocaleString()} 款 · ${pageNow}/${pageTotal} 页</span>
       </div>
 
-      <div class="row" style="flex-wrap:wrap;gap:6px">
+      <div class="row" style="flex-wrap:wrap;gap:5px">
         <button class="pill ${!matCat ? 'accent' : ''}" data-mc="" style="cursor:pointer;border:0">全部</button>
-        ${(data.categories || []).slice(0, 22).map(c => `<button class="pill ${matCat === c.name ? 'accent' : ''}" data-mc="${PS.esc(c.name)}" style="cursor:pointer;border:0">${PS.esc(c.name)} ${c.count}</button>`).join('')}
+        ${(data.categories || []).slice(0, 24).map(c => `<button class="pill ${matCat === c.name ? 'accent' : ''}" data-mc="${PS.esc(c.name)}" style="cursor:pointer;border:0">${PS.esc(c.name)} ${c.count}</button>`).join('')}
       </div>
 
-      <div class="grid-3">
-        ${(data.items || []).map((it, idx) => `<div class="card stack tight" style="padding:12px">
-          ${it.video ? `<video src="${PS.esc(it.video)}" poster="${PS.esc(it.preview || '')}" muted loop playsinline preload="none" onmouseover="this.play()" onmouseout="this.pause()" style="width:100%;aspect-ratio:16/10;object-fit:cover;border-radius:9px;background:#141619"></video>`
-            : it.preview ? `<img src="${PS.esc(it.preview)}" alt="${PS.esc(it.name)}" loading="lazy" style="width:100%;aspect-ratio:16/10;object-fit:cover;border-radius:9px;background:var(--sunk)">`
-            : ''}
-          <div class="row" style="gap:6px">
-            <span class="pill" style="font-size:11px">${PS.esc(it.cat)}</span>
-            ${it.by ? `<span class="sub clip1" style="font-size:11px">${PS.esc(it.by)}</span>` : ''}
-          </div>
-          <b style="font-size:14.5px">${PS.esc(it.name)}</b>
-          ${it.en ? `<span class="sub mono clip1" style="font-size:11px">${PS.esc(it.en)}</span>` : ''}
-          <p class="sub m0" style="font-size:12.5px;line-height:1.5">${PS.esc(it.sum || it.fit || '')}</p>
-          <div class="row" style="margin-top:auto;padding-top:6px;gap:6px">
-            <button class="btn primary s" data-mcopy="${idx}">${PS.icon('copy', 'sm')}复制提示词</button>
-            <button class="btn s" data-mview="${idx}">看详情</button>
-            ${it.url ? `<a class="btn s" href="${PS.esc(it.url)}" target="_blank" rel="noopener">原帖 ↗</a>` : ''}
-          </div>
-        </div>`).join('') || '<div class="card sub">没有匹配的素材，换个关键词试试。</div>'}
+      <div class="${gridCls}">
+        ${(data.items || []).map((it, idx) => {
+          const mediaHtml = it.video
+            ? `<video src="${PS.esc(it.video)}${it.preview ? '' : '#t=0.5'}" ${it.preview ? `poster="${PS.esc(it.preview)}" preload="none"` : 'preload="metadata"'} muted loop playsinline onmouseover="this.play().catch(()=>{})" onmouseout="this.pause()"></video><span class="mat-play" aria-hidden="true">▶</span>`
+            : it.preview
+              ? `<img src="${PS.esc(it.preview)}" alt="${PS.esc(it.name)}" loading="lazy">`
+              : `<div class="mat-media-empty"><b>${PS.esc(it.name)}</b><span style="font-size:10px;opacity:.72">${PS.esc(it.en || it.cat)}</span></div>`;
+          return `<article class="mat-card">
+            <div class="mat-media" data-mview="${idx}" title="点击查看大图 / 播放完整样片">
+              ${mediaHtml}
+              <span class="mat-cat-badge">${PS.esc(it.cat)}</span>
+            </div>
+            <div class="mat-body">
+              <div class="mat-name clip1" data-mview="${idx}" title="${PS.esc(it.name + (it.en ? ' · ' + it.en : ''))}">${PS.esc(it.name)}</div>
+              <p class="mat-sum clip1" title="${PS.esc(it.sum || it.fit || '')}">${PS.esc(it.sum || it.fit || it.en || '')}</p>
+              <div class="mat-acts">
+                <button class="btn primary s grow" data-mcopy="${idx}">复制提示词</button>
+                <button class="btn s" data-mview="${idx}">详情</button>
+                ${it.url ? `<a class="btn s" href="${PS.esc(it.url)}" target="_blank" rel="noopener" title="打开原帖/仓库">↗</a>` : ''}
+              </div>
+            </div>
+          </article>`;
+        }).join('') || '<div class="card sub">没有匹配的素材，换个关键词试试。</div>'}
       </div>
 
-      ${data.total > 48 ? `<div class="row" style="justify-content:center;gap:10px;padding:12px 0">
+      ${data.total > MAT_PAGE_SIZE ? `<div class="row" style="justify-content:center;gap:10px;padding:10px 0">
         <button class="btn s" id="matPrev" ${matOffset <= 0 ? 'disabled' : ''}>‹ 上一页</button>
-        <span class="sub">第 ${Math.floor(matOffset / 48) + 1} / ${Math.max(1, Math.ceil(data.total / 48))} 页（共 ${data.total.toLocaleString()} 款）</span>
+        <span class="sub">第 ${pageNow} / ${pageTotal} 页（共 ${data.total.toLocaleString()} 款）</span>
         <button class="btn s" id="matNext" ${!data.hasMore ? 'disabled' : ''}>下一页 ›</button>
       </div>` : ''}
     `);
 
     main.querySelectorAll('[data-mk]').forEach(b => b.onclick = () => { matKind = b.dataset.mk; matCat = ''; matOffset = 0; PS.pages.materials(matKind); });
     main.querySelectorAll('[data-mc]').forEach(b => b.onclick = () => { matCat = b.dataset.mc; matOffset = 0; PS.pages.materials(matKind); });
+    main.querySelectorAll('[data-md]').forEach(b => b.onclick = () => {
+      matDensity = b.dataset.md;
+      try { localStorage.setItem('ps:matDensity', matDensity); } catch (_) {}
+      PS.pages.materials(matKind);
+    });
     main.querySelector('#matSearch').onkeydown = e => { if (e.key === 'Enter') { matQ = e.target.value; matOffset = 0; PS.pages.materials(matKind); } };
-    main.querySelector('#matPrev')?.addEventListener('click', () => { matOffset = Math.max(0, matOffset - 48); PS.pages.materials(matKind); });
-    main.querySelector('#matNext')?.addEventListener('click', () => { if (data.hasMore) { matOffset += 48; PS.pages.materials(matKind); } });
+    main.querySelector('#matPrev')?.addEventListener('click', () => { matOffset = Math.max(0, matOffset - MAT_PAGE_SIZE); PS.pages.materials(matKind); });
+    main.querySelector('#matNext')?.addEventListener('click', () => { if (data.hasMore) { matOffset += MAT_PAGE_SIZE; PS.pages.materials(matKind); } });
     main.querySelector('#matTopicIn').oninput = e => { matTopic = e.target.value; };
     main.querySelectorAll('[data-mcopy]').forEach(b => b.onclick = () => {
       const it = (data.items || [])[+b.dataset.mcopy];

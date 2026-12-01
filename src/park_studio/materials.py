@@ -43,6 +43,23 @@ def _catalog_dirs(cfg: dict[str, Any]) -> tuple[Path | None, Path | None]:
     return cdir, sdir
 
 
+def _make_previews_dir(cfg: dict[str, Any], cdir: Path | None, sdir: Path | None) -> Path | None:
+    raw = str(cfg.get("makePreviewsDir") or "").strip()
+    cands: list[Path] = []
+    if raw:
+        cands.append(Path(raw).expanduser())
+    if sdir:
+        cands.append(sdir / "make-previews")
+    if cdir:
+        cands.append(cdir.parent / "make-previews")
+        cands.append(Path.home() / ".park-studio" / "make-previews")
+        cands.append(Path.home() / ".topic-studio" / "make-previews")
+    for p in cands:
+        if p.is_dir():
+            return p
+    return None
+
+
 def _find_asset(sdir: Path | None, folder: str, stem: str, exts: tuple[str, ...]) -> str:
     if not sdir:
         return ""
@@ -51,6 +68,15 @@ def _find_asset(sdir: Path | None, folder: str, stem: str, exts: tuple[str, ...]
         return ""
     for ext in exts:
         if (sub / f"{stem}{ext}").is_file():
+            return f"/api/materials/asset?folder={folder}&file={stem}{ext}"
+    return ""
+
+
+def _find_in_dir(base: Path | None, folder: str, stem: str, exts: tuple[str, ...]) -> str:
+    if not base or not base.is_dir():
+        return ""
+    for ext in exts:
+        if (base / f"{stem}{ext}").is_file():
             return f"/api/materials/asset?folder={folder}&file={stem}{ext}"
     return ""
 
@@ -66,6 +92,7 @@ def get_materials(
 ) -> dict[str, Any]:
     cfg = cfg or config.load_config()
     cdir, sdir = _catalog_dirs(cfg)
+    mp_dir = _make_previews_dir(cfg, cdir, sdir)
 
     def _load_json(name: str) -> Any:
         if not cdir:
@@ -173,6 +200,14 @@ def get_materials(
             if not isinstance(x, dict):
                 continue
             cid = str(x.get("id") or "")
+            preview = (
+                _find_in_dir(mp_dir, "make-previews", cid, (".webp", ".jpg", ".png"))
+                or _find_asset(sdir, "motion", cid, (".webp", ".jpg", ".png"))
+            ) if make_raw else ""
+            video = (
+                _find_in_dir(mp_dir, "make-previews", cid, (".mp4", ".webm"))
+                or _find_asset(sdir, "motion", cid, (".mp4", ".webm"))
+            ) if make_raw else ""
             items.append({
                 "id": cid,
                 "cat": str(x.get("use") or x.get("group") or "视频模板"),
@@ -182,9 +217,10 @@ def get_materials(
                 "sum": str(x.get("sum") or ""),
                 "fit": str(x.get("fit") or ""),
                 "prompt": str(x.get("style_md") or x.get("fit") or x.get("sum") or ""),
-                "url": str(x.get("url") or ""),
-                "preview": _find_asset(sdir, "motion", cid, (".webp", ".jpg", ".png")) if make_raw else "",
-                "video": _find_asset(sdir, "motion", cid, (".mp4", ".webm")) if make_raw else "",
+                "by": str(x.get("repo") or x.get("src") or ""),
+                "url": str(x.get("url") or x.get("page") or ""),
+                "preview": preview,
+                "video": video,
             })
 
     cat_counts: dict[str, int] = {}
@@ -216,15 +252,21 @@ def get_materials(
 
 
 def resolve_asset(folder: str, filename: str, cfg: dict[str, Any] | None = None) -> Path | None:
-    if folder not in ("styles", "motion-styles", "motion"):
+    if folder not in ("styles", "motion-styles", "motion", "make-previews"):
         return None
     if "/" in filename or "\\" in filename or ".." in filename:
         return None
     cfg = cfg or config.load_config()
-    _, sdir = _catalog_dirs(cfg)
-    if not sdir:
-        return None
-    base = (sdir / folder).resolve()
+    cdir, sdir = _catalog_dirs(cfg)
+    if folder == "make-previews":
+        mp_dir = _make_previews_dir(cfg, cdir, sdir)
+        if not mp_dir:
+            return None
+        base = mp_dir.resolve()
+    else:
+        if not sdir:
+            return None
+        base = (sdir / folder).resolve()
     target = (base / filename).resolve()
     if base not in target.parents or not target.is_file():
         return None
