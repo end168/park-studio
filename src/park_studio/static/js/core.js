@@ -117,7 +117,17 @@
     </section>`;
   };
 
-  // 单平台精确同步状态（严格区分：已同步 / 未采集 / 未登录 / 采集失败 / 暂不支持）
+  // 判断某个平台是否曾经成功接入过（有真实粉丝或真实作品记录；从未连过的账号不算掉线/异常）
+  PS.platEverConnected = function (pid) {
+    if (Object.keys(PS.S.followers?.[pid] || {}).length > 0) return true;
+    if ((PS.S.analytics?.platformCounts?.[pid] || 0) > 0) return true;
+    const st = PS.S.platformStatus?.[pid] || {};
+    const fS = st.sync?.followers || PS.S.syncState?.[pid]?.followers || null;
+    if (fS?.lastSuccessAt && (fS.count || 0) > 0) return true;
+    return false;
+  };
+
+  // 单平台精确同步状态（区分：已同步 / 未接入 / 已掉线 / 采集异常 / 暂不支持）
   PS.platSyncInfo = function (pid, kind = 'works') {
     const st = PS.S.platformStatus?.[pid] || {};
     const s = st.sync?.[kind] || PS.S.syncState?.[pid]?.[kind] || null;
@@ -126,50 +136,57 @@
     const lastTry = s?.lastAttemptAt || '';
     const lastOk = s?.lastSuccessAt || '';
     const count = s?.count ?? 0;
-    if (status === 'unsupported') return { status, label: '仅辅助发布', cls: '', detail: err || '该平台暂不支持此项自动采数', lastTry, lastOk, count };
-    if (status === 'not_logged_in') return { status, label: '未登录', cls: 'wait', detail: err || '登录态未就绪或已过期，请去系统页扫码', lastTry, lastOk, count };
-    if (status === 'error') return { status, label: '采集失败', cls: 'warn', detail: err || '采集异常（可能页面改版或超时）', lastTry, lastOk, count };
-    if (status === 'ok') return { status, label: lastOk ? `已更新 · ${PS.fmtRelTime(lastOk)}` : '已同步', cls: 'good', detail: '', lastTry, lastOk, count };
-    return { status: 'never', label: '未采集', cls: '', detail: '尚未执行过采集，点击「立即采数」开始', lastTry, lastOk, count };
+    const everConn = PS.platEverConnected(pid);
+    if (status === 'unsupported') return { status, label: '仅辅助发布', cls: '', detail: err || '该平台暂不支持此项自动采数', lastTry, lastOk, count, everConn };
+    if (status === 'ok') return { status, label: lastOk ? `已更新 · ${PS.fmtRelTime(lastOk)}` : '已同步', cls: 'good', detail: '', lastTry, lastOk, count, everConn: true };
+    if (!everConn && (status === 'not_logged_in' || status === 'error' || status === 'never')) {
+      return { status: 'unconnected', label: '未接入', cls: '', detail: '暂未接入该账号，需要时去系统页登录即可', lastTry, lastOk, count, everConn: false };
+    }
+    if (status === 'not_logged_in') return { status, label: '已掉线', cls: 'wait', detail: err || '登录态已过期，请去系统页重新扫码', lastTry, lastOk, count, everConn: true };
+    if (status === 'error') return { status, label: '采集异常', cls: 'warn', detail: err || '采集异常（可能页面改版或超时）', lastTry, lastOk, count, everConn: true };
+    return { status: 'never', label: '未采集', cls: '', detail: '尚未执行过采集，点击「立即采数」开始', lastTry, lastOk, count, everConn };
   };
 
-  // 全局异常与登录态提醒条（有错误 / 掉线 / 采集失败时显式展示，绝不静默吞掉）
-  PS.syncAlertBanner = function (activePlats) {
+  // 紧凑掉线提醒条（只报「原来已接入、现在掉线/异常」的账号；从未登录过的账号不算异常）
+  PS.syncAlertBanner = function (activePlats, opts = {}) {
     const plats = activePlats || PS.activePlats();
-    const broken = [];
-    const needLogin = [];
+    const dropped = [];
     for (const pid of plats) {
+      if (!PS.platEverConnected(pid)) continue;
       const name = PS.PLATFORMS[pid]?.name || pid;
       const wInfo = PS.platSyncInfo(pid, 'works');
       const fInfo = PS.platSyncInfo(pid, 'followers');
       if (wInfo.status === 'error' || fInfo.status === 'error') {
         const hit = wInfo.status === 'error' ? wInfo : fInfo;
-        broken.push({ pid, name, kind: wInfo.status === 'error' ? '作品' : '粉丝', err: hit.detail, at: hit.lastTry, lastOk: hit.lastOk });
+        dropped.push({ pid, name, kind: '采集异常', cls: 'warn', err: hit.detail, at: hit.lastTry });
       } else if (wInfo.status === 'not_logged_in' || fInfo.status === 'not_logged_in') {
         const hit = wInfo.status === 'not_logged_in' ? wInfo : fInfo;
-        needLogin.push({ pid, name, err: hit.detail, at: hit.lastTry });
+        dropped.push({ pid, name, kind: '已掉线', cls: 'wait', err: hit.detail, at: hit.lastTry });
       }
     }
-    if (!broken.length && !needLogin.length) return '';
-    return `<section class="ps-err-banner ${broken.length ? 'danger' : 'warn'}">
-      <div class="row" style="gap:8px;flex-wrap:wrap;align-items:center">
-        <b>${broken.length ? `⚠ ${broken.length} 个平台采集异常` : `🔐 ${needLogin.length} 个平台尚未登录`}</b>
-        <span class="sub" style="font-size:12px">${broken.length ? '已区分「采集失败」与「未采集/未登录」，避免误导' : '登录专用 Chrome 后即可同步真实数据'}</span>
-        <span class="grow"></span>
-        <a class="btn s" href="#settings">去系统页处理 ›</a>
-      </div>
-      <div class="stack tight" style="gap:4px;margin-top:6px">
-        ${broken.map(b => `<div class="row" style="gap:8px;font-size:12.5px;flex-wrap:wrap">
-          <span class="pill warn" style="font-size:11px;padding:1px 6px">${PS.esc(b.name)} · ${b.kind}采集失败</span>
-          <span>${PS.esc(b.err)}</span>
-          <span class="sub" style="font-size:11.5px;margin-left:auto">${b.at ? `失败于 ${PS.fmtRelTime(b.at)}` : ''}${b.lastOk ? ` · 上次成功 ${PS.fmtRelTime(b.lastOk)}` : ' · 从未成功'}</span>
-        </div>`).join('')}
-        ${needLogin.map(n => `<div class="row" style="gap:8px;font-size:12.5px;flex-wrap:wrap">
-          <span class="pill wait" style="font-size:11px;padding:1px 6px">${PS.esc(n.name)} · 未登录</span>
-          <span class="sub">${PS.esc(n.err)}</span>
-        </div>`).join('')}
-      </div>
-    </section>`;
+    if (!dropped.length) return '';
+    if (opts.verbose) {
+      return `<section class="ps-err-banner warn" style="padding:10px 14px">
+        <div class="row" style="gap:8px;flex-wrap:wrap;align-items:center">
+          <b style="font-size:13px">⚠ ${dropped.length} 个已接入平台掉线或异常</b>
+          <span class="grow"></span>
+          <a class="btn s" href="#settings">去重新登录 ›</a>
+        </div>
+        <div class="stack tight" style="gap:4px;margin-top:6px">
+          ${dropped.map(d => `<div class="row" style="gap:8px;font-size:12px;flex-wrap:wrap">
+            <span class="pill ${d.cls}" style="font-size:11px;padding:1px 6px">${PS.esc(d.name)} · ${d.kind}</span>
+            <span class="sub">${PS.esc(d.err)}</span>
+          </div>`).join('')}
+        </div>
+      </section>`;
+    }
+    const pills = dropped.map(d => `<span class="pill ${d.cls}" style="font-size:11px;padding:1px 7px" title="${PS.esc(d.err)}">${PS.esc(d.name)} · ${d.kind}</span>`).join('');
+    return `<div class="row" style="padding:8px 12px;border-radius:11px;background:color-mix(in srgb,var(--hot-soft) 55%,var(--surface));border:1px solid color-mix(in srgb,var(--hot) 25%,var(--line-soft));gap:8px;flex-wrap:wrap">
+      <b style="font-size:12.5px">⚠ 已接入账号掉线</b>
+      ${pills}
+      <span class="grow"></span>
+      <a class="btn s" href="#settings" style="height:24px;padding:0 10px;font-size:11.5px">去系统页重连 ›</a>
+    </div>`;
   };
 
   PS.fanStats = function (p) {

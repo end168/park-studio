@@ -336,8 +336,6 @@
         </div>
       </div>
 
-      ${alertBanner}
-
       <section class="dash-top" aria-label="核心关注">
         <div class="card focus-card">
           <div class="card-h" style="margin-bottom:0">
@@ -434,11 +432,12 @@
         </div>
       </section>
 
-      <section>
-        <div class="card-h" style="margin-bottom:10px">
+      <section class="stack tight">
+        <div class="card-h" style="margin-bottom:4px">
           <h3>各平台趋势（${active.length} 家启用中）</h3>
           <a class="sub" href="#settings">管理专用 Chrome 与平台开关 ›</a>
         </div>
+        ${alertBanner}
         <div class="plat-cards">
           ${pStats.map(ps => {
             const p = PS.PLATFORMS[ps.id], st = PS.S.platformStatus[ps.id] || { state: 'warn' };
@@ -447,26 +446,28 @@
             const hasFol = Object.keys(PS.S.followers[ps.id] || {}).length > 0;
             const fSync = PS.platSyncInfo(ps.id, 'followers');
             const wSync = PS.platSyncInfo(ps.id, 'works');
-            const isBroken = fSync.status === 'error' || wSync.status === 'error';
-            const notLogged = fSync.status === 'not_logged_in' || wSync.status === 'not_logged_in';
-            const dotCls = isBroken ? 'bad' : (st.state === 'ok' ? 'live' : 'warn');
-            const wTag = wSync.status === 'unsupported'
-              ? '<span class="pill" style="font-size:10px;padding:0 5px" title="该平台支持辅助发布与粉丝采集，暂不支持作品明细">仅发布+粉</span>'
-              : wSync.status === 'error'
-                ? `<span class="pill warn" style="font-size:10px;padding:0 5px" title="${PS.esc(wSync.detail)}">⚠ 采数失败</span>`
-                : wSync.status === 'not_logged_in'
-                  ? '<span class="pill wait" style="font-size:10px;padding:0 5px">未登录</span>'
-                  : (wc ? `<span class="sub" style="font-size:11px">${wc} 作品${pv > 0 ? ` · 播 ${PS.kfmt(pv)}` : ''}</span>` : '<span class="sub" style="font-size:10.5px">未采作品</span>');
+            const everConn = PS.platEverConnected(ps.id);
+            const isDropped = everConn && (fSync.status === 'error' || wSync.status === 'error' || fSync.status === 'not_logged_in' || wSync.status === 'not_logged_in');
+            const dotCls = isDropped ? 'bad' : (everConn ? 'live' : '');
+            const wTag = !everConn
+              ? '<span class="pill" style="font-size:10px;padding:0 6px;color:var(--ink-3)">未接入</span>'
+              : wSync.status === 'unsupported'
+                ? '<span class="pill" style="font-size:10px;padding:0 5px" title="该平台支持辅助发布与粉丝采集，暂不支持作品明细">仅发布+粉</span>'
+                : isDropped
+                  ? `<span class="pill warn" style="font-size:10px;padding:0 5px" title="${PS.esc(wSync.detail || fSync.detail)}">已掉线</span>`
+                  : (wc ? `<span class="sub" style="font-size:11px">${wc} 作品${pv > 0 ? ` · 播 ${PS.kfmt(pv)}` : ''}</span>` : '<span class="sub" style="font-size:10.5px">已接入</span>');
             const tsText = fSync.lastSuccessAt || wSync.lastSuccessAt || fSync.lastTry || wSync.lastTry;
-            const errNote = isBroken ? (wSync.status === 'error' ? wSync.detail : fSync.detail) : (notLogged ? '未登录，点系统页扫码' : '');
-            return `<div class="pc" style="${isBroken ? 'border-color:color-mix(in srgb,#e5484d 45%,var(--line))' : ''}">
-              <div class="row" style="gap:7px">${PS.plogo(ps.id, 22)}<b style="font-size:13.5px">${p.name}</b><span class="grow"></span>${wTag}<i class="dot ${dotCls}"></i></div>
+            const footHtml = !everConn
+              ? '<div class="ps-sync-meta">暂未登录 · <a href="#settings" style="color:var(--ink-2)">去接入 ›</a></div>'
+              : isDropped
+                ? '<div class="ps-sync-err">登录已掉线 · <a href="#settings" style="color:inherit;text-decoration:underline">去重连</a></div>'
+                : `<div class="ps-sync-meta">${tsText ? `更新于 ${PS.esc(PS.fmtRelTime(tsText))}` : '已就绪'}</div>`;
+            return `<div class="pc" style="${isDropped ? 'border-color:color-mix(in srgb,#e5484d 45%,var(--line))' : !everConn ? 'opacity:.76' : ''}">
+              <div class="row" style="gap:7px">${PS.plogo(ps.id, 22)}<b style="font-size:13.5px">${p.name}</b><span class="grow"></span>${wTag}${dotCls ? `<i class="dot ${dotCls}"></i>` : ''}</div>
               <div class="pc-val">${hasFol ? PS.fmt(ps.total) : '–'}</div>
-              <div class="row" style="gap:5px;flex-wrap:wrap">${hasFol ? `<span class="gpill ${gpCls(ps.today)}">今<b>${PS.sgn(ps.today)}</b></span><span class="gpill ${gpCls(ps.d7)}">7日<b>${PS.sgn(ps.d7)}</b></span>` : `<span class="sub" style="font-size:11.5px">${fSync.status === 'never' ? '尚未采集粉丝' : fSync.status === 'not_logged_in' ? '未登录' : '粉丝采集失败'}</span>`}</div>
+              <div class="row" style="gap:5px;flex-wrap:wrap">${hasFol ? `<span class="gpill ${gpCls(ps.today)}">今<b>${PS.sgn(ps.today)}</b></span><span class="gpill ${gpCls(ps.d7)}">7日<b>${PS.sgn(ps.d7)}</b></span>` : `<span class="sub" style="font-size:11.5px">${everConn ? '待采粉丝' : '尚未接入该账号'}</span>`}</div>
               <div class="pc-sp">${PS.sparklineSVG(ps.id, PS.S.followers[ps.id])}</div>
-              ${errNote
-                ? `<div class="ps-sync-err clip2" title="${PS.esc(errNote)}">${PS.esc(errNote)}</div>`
-                : `<div class="ps-sync-meta">${tsText ? `更新于 ${PS.esc(PS.fmtRelTime(tsText))}` : '尚未同步 · 点右上角立即采数'}</div>`}
+              ${footHtml}
             </div>`;
           }).join('')}
         </div>
