@@ -12,7 +12,7 @@ import sqlite3
 from pathlib import Path
 from typing import Any
 
-from . import ai, config, covers, cutter, db, events, metrics, platforms, publisher
+from . import ai, config, covers, cutter, db, editroom, events, metrics, platforms, publisher
 
 MOTION_TO_DENSITY = {"light": "低", "medium": "中", "heavy": "高"}
 MOTION_LABELS = {"light": "轻动效", "medium": "中等动效", "heavy": "重动效"}
@@ -126,7 +126,13 @@ def _build_agent_hint(item: dict[str, Any] | None, goals_summary: dict[str, Any]
             "确认后调用 studio_apply_decisions，再调用 studio_produce_package。"
         )
     if st == "produce":
-        return f"用户已完成《{title}》的拍板（标题/动效档位/封面想法已锁定），请立刻调用 studio_produce_package 渲染成片、出 3 比例封面并适配全平台文案。"
+        return f"用户已完成《{title}》的拍板（标题/动效档位/封面想法已锁定），请立刻调用 studio_produce_package 渲染成片（或在 Editroom 在线时进入多轨时间轴）、出 3 比例封面并适配全平台文案。"
+    if st == "edit_in_editroom":
+        return (
+            f"《{title}》已进入最终剪辑阶段（Editroom 多轨时间轴）："
+            "请直接按 activeItem.editSpec 调用 Editroom MCP 工具装配时间轴，完成后停下来让用户在 Editroom GUI 微调并导出成片，"
+            "拿到导出后的 .mp4 路径后调用 studio_sync_editroom_export 自动续跑 3 比例封面与全平台文案打包。"
+        )
     if st == "approve_publish":
         return (
             f"《{title}》的成片、封面与分平台文案已就绪！"
@@ -199,12 +205,15 @@ def get_studio_status(conn: sqlite3.Connection, cfg: dict[str, Any] | None = Non
         "connectedPlatforms": connected,
         "unconnectedPlatforms": unconnected,
         "workflows": list_workflows(),
+        "editroom": editroom.probe_editroom(cfg),
+        "editEnginePreference": str(cfg.get("editEngine") or "auto"),
         "nextForAgent": _build_agent_hint(item, goals_summary),
         "rules": [
             "严禁代写初稿或擅自替用户挑题：核心选题和口播稿必须来自用户本人。",
             "动效不要求用户逐镜头挑选，只需让用户选 light（轻）/ medium（中）/ heavy（重）。",
             "标题必须提供 6 个不同动机的 candidates 让用户挑 1 个（或自写）。",
             "出封面之前需先询问用户对封面的一句话想法（cover_input）。",
+            "Editroom 仅在最终 produce 阶段介入（Spec Table 阶段不调 Editroom），装配完交由用户在 GUI 微调并导出回流。",
             "多平台发布必须停在发布前，由用户逐平台 Approve 发出。",
         ],
     }
@@ -442,15 +451,28 @@ def ingest_video(
             {"motive": "原题", "title": clean_title, "reason": "保留你的原始表达", "cover_text": clean_title[:12]},
         ]
 
+    edit_spec = editroom.build_edit_spec(
+        title=clean_title,
+        video_path=str(vp),
+        video_info=vinfo,
+        lines=lines,
+        drop_idx=drop_idx,
+        ab_roll_plan=plan["abRollPlan"],
+        hook_approved=str(item.get("hookApproved") or ""),
+        motion_level=str(item.get("motionLevel") or "medium"),
+    )
+
     item.update({
         "title": clean_title,
         "workflow": wf,
         "step": "decide",
         "episodeId": int(ep_id),
         "videoPath": str(vp),
+        "videoInfo": vinfo,
         "transcript": transcript,
         "videoStyle": plan["videoStyle"],
         "abRollPlan": plan["abRollPlan"],
+        "editSpec": edit_spec,
         "hookCandidates": plan["hookCandidates"],
         "titleCandidates": title_candidates,
         "awaitingHuman": True,
@@ -472,6 +494,7 @@ def ingest_video(
         "droppedFillersCount": len(drop_idx),
         "videoStyle": plan["videoStyle"],
         "abRollPlan": plan["abRollPlan"],
+        "editSpec": edit_spec,
         "hookCandidates": plan["hookCandidates"],
         "titleCandidates": title_candidates,
         "status": get_studio_status(conn, cfg),
@@ -486,9 +509,11 @@ def apply_decisions(
     hook_approved: str = "",
     motion_level: str = "medium",
     cover_input: str = "",
+    edit_engine: str = "",
     cfg: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
-    """录入人类拍板：选定或自写标题、前 3 秒 Hook 确认、动效档位（light/medium/heavy）、封面想法。"""
+    """录入人类拍板：选定或自写标题、前 3 秒 Hook 确认、动效档位（light/medium/heavy）、封面想法与可选剪辑引擎。"""
+    cfg = cfg or config.load_config()
     item = load_active_item(conn)
     if not item:
         raise ValueError("当前流水线没有在制内容，请先调用 studio_start_item 或 studio_ingest_video")
@@ -528,12 +553,40 @@ def apply_decisions(
             conn.commit()
     conn.commit()
 
+    hook_final = (hook_approved or item.get("hookApproved") or "").strip()
+    eng_pref = (edit_engine or item.get("editEngine") or "").strip().lower()
+    if eng_pref not in ("", "auto", "ffmpeg", "editroom"):
+        eng_pref = ""
+
+    # 同步刷新 editSpec（把人类拍板后的标题、Hook、动效档位写进剪辑规范）
+    existing_spec = item.get("editSpec") if isinstance(item.get("editSpec"), dict) else None
+    if existing_spec:
+        updated_spec = {
+            **existing_spec,
+            "title": picked_title,
+            "hookApproved": hook_final,
+            "motionLevel": lvl,
+        }
+    elif item.get("videoPath"):
+        updated_spec = editroom.build_edit_spec(
+            title=picked_title,
+            video_path=str(item.get("videoPath") or ""),
+            video_info=item.get("videoInfo") if isinstance(item.get("videoInfo"), dict) else None,
+            ab_roll_plan=item.get("abRollPlan") if isinstance(item.get("abRollPlan"), list) else None,
+            hook_approved=hook_final,
+            motion_level=lvl,
+        )
+    else:
+        updated_spec = None
+
     item.update({
         "title": picked_title,
         "pickedTitle": picked_title,
-        "hookApproved": (hook_approved or item.get("hookApproved") or "").strip(),
+        "hookApproved": hook_final,
         "motionLevel": lvl,
         "coverInput": cover_text,
+        "editEngine": eng_pref,
+        "editSpec": updated_spec,
         "step": "produce",
         "awaitingHuman": False,
     })
@@ -554,9 +607,15 @@ def produce_package(
     burn_subs: bool = True,
     generate_covers: bool = True,
     localize_copy: bool = True,
+    edit_engine: str = "",
+    output_video_path: str = "",
     cfg: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
-    """按用户拍板执行全自动出厂包装：渲染成片 + 3 比例封面 + 全平台中英文案/图文卡。"""
+    """按用户拍板执行最终出片与打包：
+    - 当剪辑引擎解析为 `editroom` 且尚未提供成片路径时，直接交棒给 Editroom MCP 按 `editSpec` 摆时间轴，
+      停在 `edit_in_editroom` 供人类在 Editroom GUI 微调并导出，随后经 `sync_editroom_export` 回流续跑封面与文案。
+    - 否则（内置 `ffmpeg` / 纯图文 / 已拿到成片）直接生成 3 比例封面 + 全平台中英文案并进入 `approve_publish`。
+    """
     cfg = cfg or config.load_config()
     item = load_active_item(conn)
     if not item:
@@ -565,6 +624,62 @@ def produce_package(
     ep_id = item.get("episodeId")
     title = item.get("pickedTitle") or item.get("title") or "未命名内容"
     ts = db.now_iso()
+    wf = str(item.get("workflow") or "talk_video")
+
+    # 1. 若有原片视频且未传入成片，解析是否交棒给 Editroom（只在最后 produce 阶段介入）
+    requested_engine = (edit_engine or item.get("editEngine") or "").strip().lower()
+    has_video_workflow = wf != "text_card" and bool(item.get("videoPath"))
+    engine_res = editroom.resolve_edit_engine(
+        cfg,
+        requested=requested_engine,
+        motion_level=str(item.get("motionLevel") or "medium"),
+    ) if has_video_workflow else {"engine": "ffmpeg", "mode": "text_card", "online": False, "needsLaunch": False, "reason": "纯图文流程无需视频剪辑引擎"}
+
+    if has_video_workflow and not output_video_path and engine_res["engine"] == "editroom":
+        spec = item.get("editSpec") or editroom.build_edit_spec(
+            title=title,
+            video_path=str(item.get("videoPath") or ""),
+            video_info=item.get("videoInfo") if isinstance(item.get("videoInfo"), dict) else None,
+            ab_roll_plan=item.get("abRollPlan") if isinstance(item.get("abRollPlan"), list) else None,
+            hook_approved=str(item.get("hookApproved") or ""),
+            motion_level=str(item.get("motionLevel") or "medium"),
+        )
+        if engine_res.get("needsLaunch"):
+            return {
+                "ok": False,
+                "needsEditroomLaunch": True,
+                "editEngine": engine_res,
+                "editSpec": spec,
+                "error": engine_res["reason"],
+                "status": get_studio_status(conn, cfg),
+            }
+        item.update({
+            "step": "edit_in_editroom",
+            "editEngineUsed": "editroom",
+            "editSpec": spec,
+            "awaitingHuman": True,
+        })
+        save_active_item(conn, item)
+        db.log_event(conn, item.get("id", "SOP"), "Editroom 交棒", "进入多轨时间轴精剪", f"{title[:20]} · 等待 GUI 微调导出")
+        events.BUS.publish("editroom_handoff", {
+            "itemId": item["id"],
+            "episodeId": item.get("episodeId"),
+            "route": "#pub-pack",
+            "toast": f"已按 editSpec 交棒 Editroom 装配时间轴：《{title[:16]}》，微调导出后自动续跑封面与发布",
+        })
+        return {
+            "ok": True,
+            "handoff": "editroom",
+            "editEngine": engine_res,
+            "editSpec": spec,
+            "nextAction": (
+                "请直接调用 Editroom MCP（import_media / set_sequence / add_clip / set_captions / set_audio）"
+                "按 editSpec 摆好时间轴，停下来让用户在 Editroom GUI 微调并导出成片；"
+                "拿到导出后的 .mp4 路径后调用 studio_sync_editroom_export 自动完成封面与发布打包。"
+            ),
+            "item": item,
+            "status": get_studio_status(conn, cfg),
+        }
 
     if not ep_id or not publisher.get_episode(conn, int(ep_id)):
         max_ep = conn.execute("SELECT COALESCE(MAX(episode), 40) AS m FROM publish_episodes").fetchone()["m"]
@@ -573,7 +688,7 @@ def produce_package(
         cur = conn.execute(
             """INSERT INTO publish_episodes(episode, nick, title, campaign, schedule, video_path, cover_v_path, cover_h_path, publish_json, created_at, updated_at)
                VALUES (?,?,?,?,?,?,?,?,?,?,?)""",
-            (next_ep, title[:24], title, f"ep{next_ep}", "", item.get("videoPath") or "", "", "", json.dumps(pj, ensure_ascii=False), ts, ts),
+            (next_ep, title[:24], title, f"ep{next_ep}", "", output_video_path or item.get("videoPath") or "", "", "", json.dumps(pj, ensure_ascii=False), ts, ts),
         )
         ep_id = int(cur.lastrowid)
         for pid in platforms.PLAT_ORDER:
@@ -584,7 +699,14 @@ def produce_package(
         conn.commit()
         item["episodeId"] = ep_id
 
-    output_video = item.get("outputPath") or item.get("videoPath") or ""
+    output_video = (output_video_path or item.get("outputPath") or item.get("videoPath") or "").strip()
+    if output_video:
+        conn.execute(
+            "UPDATE publish_episodes SET video_path=?, updated_at=? WHERE id=?",
+            (output_video, ts, int(ep_id)),
+        )
+        conn.commit()
+
     cov_result: dict[str, Any] = {}
     loc_result: dict[str, Any] = {}
 
@@ -606,6 +728,7 @@ def produce_package(
     item.update({
         "episodeId": int(ep_id),
         "outputPath": output_video,
+        "editEngineUsed": item.get("editEngineUsed") or engine_res["engine"],
         "covers": {
             "v": ep.get("coverVPath") or pj.get("cover_v_path") or "",
             "h": ep.get("coverHPath") or pj.get("cover_h_path") or "",
@@ -621,13 +744,63 @@ def produce_package(
         "episodeId": int(ep_id),
         "route": "#pub-pack",
         "autoFocus": True,
-        "toast": f"Agent 已生成 3 比例封面与各平台文案，请在面板预览并确认发布！",
+        "toast": "Agent 已生成 3 比例封面与各平台文案，请在面板预览并确认发布！",
     })
     return {
         "ok": True,
+        "editEngine": engine_res,
         "item": item,
         "episode": ep,
         "covers": cov_result,
         "localized": loc_result,
         "status": get_studio_status(conn, cfg),
     }
+
+
+def sync_editroom_export(
+    conn: sqlite3.Connection,
+    *,
+    output_path: str,
+    generate_covers: bool = True,
+    localize_copy: bool = True,
+    cfg: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """回流 Editroom 导出的成片路径，自动绑定到发布期次并续跑封面生成与全平台文案打包。"""
+    cfg = cfg or config.load_config()
+    out_p = Path(output_path).expanduser().resolve()
+    if not out_p.is_file():
+        raise ValueError(f"找不到 Editroom 导出的成片文件：{output_path}")
+
+    item = load_active_item(conn)
+    if not item:
+        raise ValueError("当前流水线没有在制内容，请先登记或导入原片")
+
+    ts = db.now_iso()
+    if item.get("cutId"):
+        meta_key = f"cut_meta:{int(item['cutId'])}"
+        row = conn.execute("SELECT v FROM kv WHERE k=?", (meta_key,)).fetchone()
+        meta: dict[str, Any] = {}
+        if row and row["v"]:
+            try:
+                meta = json.loads(row["v"]) or {}
+            except Exception:
+                meta = {}
+        meta["outputPath"] = str(out_p)
+        meta["editEngine"] = "editroom"
+        conn.execute("INSERT OR REPLACE INTO kv(k, v) VALUES (?, ?)", (meta_key, json.dumps(meta, ensure_ascii=False)))
+        conn.execute("UPDATE cut_projects SET status='done', updated_at=? WHERE id=?", (ts, int(item["cutId"])))
+        conn.commit()
+
+    item["outputPath"] = str(out_p)
+    item["editEngineUsed"] = "editroom"
+    save_active_item(conn, item)
+    db.log_event(conn, item.get("id", "SOP"), "Editroom 回流", "已接回精剪成片", out_p.name)
+
+    return produce_package(
+        conn,
+        generate_covers=generate_covers,
+        localize_copy=localize_copy,
+        edit_engine="ffmpeg",
+        output_video_path=str(out_p),
+        cfg=cfg,
+    )

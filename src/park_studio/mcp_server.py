@@ -21,10 +21,10 @@ SERVER_INSTRUCTIONS = (
     "你是接入 Park Studio 的主动内容制片 Agent，负责驱动创作者的多平台内容流水线。"
     "必须严格遵守人机边界："
     "1) 严禁替用户挑题或代写初稿——核心选题与口播稿必须由用户亲手完成；"
-    "2) 拿到用户拍好的原片后，调用 studio_ingest_video 完成转写、判断口播/非口播、A/B-roll 建议、前 3 秒 Hook 建议和 6 个标题备选；"
+    "2) 拿到用户拍好的原片后，调用 studio_ingest_video 完成转写、判断口播/非口播、A/B-roll 建议、生成帧对齐 editSpec、前 3 秒 Hook 建议和 6 个标题备选（此时绝不调用 Editroom）；"
     "3) 向用户展示前 3 秒建议和 6 个标题，只让用户确认：标题（6 选 1 或自写）、Hook、动效档位（light/medium/heavy）和封面一句话想法（cover_input），绝不要让用户逐镜头选动效；"
-    "4) 用户拍板后调用 studio_apply_decisions + studio_produce_package 生成成片、3 比例封面与各平台文案，桌面端会通过 SSE 实时弹出预览；"
-    "5) 调用 studio_prepare_publish 启动专用 Chrome 自动填表，最终多平台发布必须由用户逐一 Approve 发出。"
+    "4) 用户拍板后调用 studio_apply_decisions + studio_produce_package：若返回 handoff='editroom'（Editroom 在线且走中/重精剪），直接按 editSpec 调用 Editroom MCP 摆好时间轴，停在 Editroom GUI 供用户微调导出，随后调用 studio_sync_editroom_export 接回成片并自动出 3 比例封面与全平台文案；否则直接走内置出片与打包；"
+    "5) 调用 studio_prepare_publish 启动专用 Chrome 并行填表（带断点续传、流式等封面与发布防误触保护），最终多平台发布必须由用户逐一 Approve 发出。"
 )
 
 TOOLS: list[dict[str, Any]] = [
@@ -72,7 +72,7 @@ TOOLS: list[dict[str, Any]] = [
     },
     {
         "name": "studio_apply_decisions",
-        "description": "录入用户的拍板决定：采用 6 选 1 标题（或用户自写标题）、前 3 秒 Hook 确认、动效档位（light/medium/heavy）以及封面一句话想法（cover_input）。",
+        "description": "录入用户的拍板决定：采用 6 选 1 标题（或用户自写标题）、前 3 秒 Hook 确认、动效档位（light/medium/heavy）、封面一句话想法（cover_input）以及可选剪辑引擎偏好。",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -86,24 +86,44 @@ TOOLS: list[dict[str, Any]] = [
                     "description": "动效档位：light（轻）/ medium（中）/ heavy（重）",
                 },
                 "cover_input": {"type": "string", "description": "用户给的封面主视觉/大字一句话想法"},
+                "edit_engine": {
+                    "type": "string",
+                    "enum": ["auto", "ffmpeg", "editroom"],
+                    "description": "可选剪辑执行引擎：auto（中/重且 Editroom 在线时直连）/ ffmpeg / editroom",
+                },
             },
         },
     },
     {
         "name": "studio_produce_package",
-        "description": "按用户拍板执行全自动出厂包装：生成 3 比例封面（9:16 / 4:3 / 16:9）并按平台策略适配中英文文案/图文卡，完成后通过 SSE 让桌面面板实时展示预览。",
+        "description": "按用户拍板执行最终出片与包装：若解析为 editroom 且在线则交棒 Editroom MCP 摆时间轴供人类 GUI 微调；否则直接生成 3 比例封面（9:16 / 4:3 / 16:9）并按平台策略适配中英文文案/图文卡。",
         "inputSchema": {
             "type": "object",
             "properties": {
                 "burn_subs": {"type": "boolean", "default": True},
                 "generate_covers": {"type": "boolean", "default": True},
                 "localize_copy": {"type": "boolean", "default": True},
+                "edit_engine": {"type": "string", "enum": ["auto", "ffmpeg", "editroom"], "description": "可选覆盖剪辑引擎"},
+                "output_video_path": {"type": "string", "description": "可选：已导出成片绝对路径"},
             },
         },
     },
     {
+        "name": "studio_sync_editroom_export",
+        "description": "回流用户在 Editroom GUI 微调并导出的最终成片 .mp4 路径，自动绑定到发布期次并续跑 Park Studio 3 比例封面生成与全平台文案适配。",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "output_path": {"type": "string", "description": "Editroom 导出的成片绝对路径（.mp4 / .mov）"},
+                "generate_covers": {"type": "boolean", "default": True},
+                "localize_copy": {"type": "boolean", "default": True},
+            },
+            "required": ["output_path"],
+        },
+    },
+    {
         "name": "studio_prepare_publish",
-        "description": "启动本机专用 Chrome 自动填好各启用平台的发布表单并截图留档，严格停在发布前一步等待用户逐平台 Approve 发出。",
+        "description": "启动本机专用 Chrome 并行填好各启用平台的发布表单（并行上传 + 串行 UI 队列 + 断点续传 + 流式等封面 + 防误触守卫）并截图留档，严格停在发布前一步等待用户逐平台 Approve 发出。",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -111,7 +131,9 @@ TOOLS: list[dict[str, Any]] = [
                     "type": "array",
                     "items": {"type": "string"},
                     "description": "可选：指定要填表的平台列表（如 ['douyin', 'xhs', 'bilibili']）；留空则填充全部已启用平台",
-                }
+                },
+                "resume": {"type": "boolean", "default": True, "description": "是否启用断点续传（已校验就绪且文件指纹一致的平台自动复用跳过）"},
+                "await_cover": {"type": "boolean", "default": True, "description": "是否启用流式等封面（后台并行生成 Park Studio 封面，各平台只等自己所需画幅）"},
             },
         },
     },
@@ -193,16 +215,27 @@ def dispatch_tool(name: str, args: dict[str, Any] | None = None, *, base_url: st
             "hook_approved": a.get("hook_approved", ""),
             "motion_level": a.get("motion_level", "medium"),
             "cover_input": a.get("cover_input", ""),
+            "edit_engine": a.get("edit_engine", ""),
         }, base_url=base_url, timeout=30.0)
     if name == "studio_produce_package":
         return _call_backend("POST", "/api/workflow/produce", {
             "burn_subs": bool(a.get("burn_subs", True)),
             "generate_covers": bool(a.get("generate_covers", True)),
             "localize_copy": bool(a.get("localize_copy", True)),
+            "edit_engine": a.get("edit_engine", ""),
+            "output_video_path": a.get("output_video_path", ""),
+        }, base_url=base_url, timeout=180.0)
+    if name == "studio_sync_editroom_export":
+        return _call_backend("POST", "/api/workflow/sync-editroom-export", {
+            "output_path": a.get("output_path", ""),
+            "generate_covers": bool(a.get("generate_covers", True)),
+            "localize_copy": bool(a.get("localize_copy", True)),
         }, base_url=base_url, timeout=180.0)
     if name == "studio_prepare_publish":
         return _call_backend("POST", "/api/workflow/prepare-publish", {
             "platforms": a.get("platforms"),
+            "resume": bool(a.get("resume", True)),
+            "await_cover": bool(a.get("await_cover", True)),
         }, base_url=base_url, timeout=300.0)
     if name == "studio_mark_published":
         st = _call_backend("GET", "/api/workflow/status", base_url=base_url, timeout=20.0)

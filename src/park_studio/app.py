@@ -11,7 +11,7 @@ from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
-from . import ai, benchmarks, cdp, config, covers, cutter, daemon, dailies, db, deps, events, materials, metrics, mcp_server, platforms, projects, publisher, studiopos, vault, workflow
+from . import ai, benchmarks, cdp, config, covers, cutter, daemon, dailies, db, deps, editroom, events, materials, metrics, mcp_server, platforms, projects, publisher, studiopos, vault, workflow
 
 STATIC_DIR = Path(__file__).resolve().parent / "static"
 
@@ -298,16 +298,35 @@ class WorkflowDecideReq(BaseModel):
     hook_approved: str = ""
     motion_level: str = "medium"
     cover_input: str = ""
+    edit_engine: str = ""
 
 
 class WorkflowProduceReq(BaseModel):
     burn_subs: bool = True
     generate_covers: bool = True
     localize_copy: bool = True
+    edit_engine: str = ""
+    output_video_path: str = ""
+
+
+class WorkflowEditroomSyncReq(BaseModel):
+    output_path: str
+    generate_covers: bool = True
+    localize_copy: bool = True
 
 
 class WorkflowPreparePublishReq(BaseModel):
     platforms: list[str] | None = None
+    resume: bool = True
+    await_cover: bool = True
+    max_concurrent: int = 5
+
+
+class PublishBatchReq(BaseModel):
+    platforms: list[str] | None = None
+    resume: bool = True
+    await_cover: bool = True
+    max_concurrent: int = 5
 
 
 class WorkflowClearReq(BaseModel):
@@ -870,6 +889,7 @@ def create_app(db_file: Path | None = None) -> FastAPI:
                 hook_approved=req.hook_approved,
                 motion_level=req.motion_level,
                 cover_input=req.cover_input,
+                edit_engine=req.edit_engine,
                 cfg=config.load_config(),
             )
         except ValueError as exc:
@@ -884,6 +904,21 @@ def create_app(db_file: Path | None = None) -> FastAPI:
                 burn_subs=r.burn_subs,
                 generate_covers=r.generate_covers,
                 localize_copy=r.localize_copy,
+                edit_engine=r.edit_engine,
+                output_video_path=r.output_video_path,
+                cfg=config.load_config(),
+            )
+        except ValueError as exc:
+            raise HTTPException(400, str(exc)) from exc
+
+    @app.post("/api/workflow/sync-editroom-export")
+    def api_workflow_sync_editroom(req: WorkflowEditroomSyncReq) -> dict[str, Any]:
+        try:
+            return workflow.sync_editroom_export(
+                conn,
+                output_path=req.output_path,
+                generate_covers=req.generate_covers,
+                localize_copy=req.localize_copy,
                 cfg=config.load_config(),
             )
         except ValueError as exc:
@@ -897,21 +932,46 @@ def create_app(db_file: Path | None = None) -> FastAPI:
         ep_id = int(item["episodeId"])
         cfg = config.load_config()
         ps = platforms.get_platform_status_map(conn)
-        targets = (req.platforms if req and req.platforms else [p for p in platforms.PLAT_ORDER if not ps.get(p, {}).get("disabled")])
-        results: dict[str, Any] = {}
-        for pid in targets:
-            try:
-                results[pid] = await publisher.fill_platform(conn, ep_id, pid, cfg=cfg)
-            except Exception as exc:
-                results[pid] = {"ok": False, "error": str(exc)}
+        r = req or WorkflowPreparePublishReq()
+        targets = (r.platforms if r.platforms else [p for p in platforms.PLAT_ORDER if not ps.get(p, {}).get("disabled")])
+        batch = await publisher.fill_platforms_batch(
+            conn,
+            ep_id,
+            targets,
+            cfg=cfg,
+            resume=r.resume,
+            await_cover=r.await_cover,
+            max_concurrent=r.max_concurrent,
+        )
         events.BUS.publish("publish_ready", {
             "itemId": item["id"],
             "episodeId": ep_id,
             "route": "#pub-confirm",
             "autoFocus": True,
-            "toast": f"Agent 已完成 {len(targets)} 个平台填表，请在面板核对并逐一 Approve 发布",
+            "toast": f"Agent 已并行完成 {batch['summary']['ready']}/{len(targets)} 个平台填表（复用 {batch['summary']['reused']} 家），请在面板核对并逐一 Approve 发布",
         })
-        return {"ok": True, "episodeId": ep_id, "results": results, "status": workflow.get_studio_status(conn, cfg)}
+        return {
+            "ok": batch["ok"],
+            "episodeId": ep_id,
+            "results": batch["results"],
+            "summary": batch["summary"],
+            "checkpoints": batch.get("checkpoints"),
+            "status": workflow.get_studio_status(conn, cfg),
+        }
+
+    @app.get("/api/editroom/status")
+    def api_editroom_status() -> dict[str, Any]:
+        cfg = config.load_config()
+        return editroom.get_editroom_mcp_config(cfg)
+
+    @app.post("/api/editroom/install-mcp")
+    def api_editroom_install_mcp(req: McpInstallReq) -> dict[str, Any]:
+        try:
+            res = editroom.install_editroom_mcp_config(req.target, config.load_config())
+        except ValueError as exc:
+            raise HTTPException(400, str(exc)) from exc
+        db.log_event(conn, "系统", "Editroom MCP", f"接入 {req.target}", res["path"])
+        return res
 
     @app.post("/api/workflow/clear")
     def api_workflow_clear(req: WorkflowClearReq | None = None) -> dict[str, Any]:
@@ -2397,6 +2457,48 @@ def create_app(db_file: Path | None = None) -> FastAPI:
             "chromeStatus": cdp.chrome_status(cfg),
             "daemonLogs": _recent_logs(),
         }
+
+    @app.post("/api/publish/{episode_id}/fill-batch")
+    async def api_publish_fill_batch(episode_id: int, req: PublishBatchReq | None = None) -> dict[str, Any]:
+        cfg = config.load_config()
+        r = req or PublishBatchReq()
+        ps = platforms.get_platform_status_map(conn)
+        targets = r.platforms if r.platforms else [p for p in platforms.PLAT_ORDER if not ps.get(p, {}).get("disabled")]
+        try:
+            res = await publisher.fill_platforms_batch(
+                conn,
+                episode_id,
+                targets,
+                cfg=cfg,
+                resume=r.resume,
+                await_cover=r.await_cover,
+                max_concurrent=r.max_concurrent,
+            )
+        except ValueError as exc:
+            raise HTTPException(400, str(exc)) from exc
+        except Exception as exc:
+            raise HTTPException(502, str(exc)) from exc
+        return {
+            **res,
+            "episodes": publisher.list_episodes(conn),
+            "chromeStatus": cdp.chrome_status(cfg),
+            "daemonLogs": _recent_logs(),
+        }
+
+    @app.get("/api/publish/{episode_id}/checkpoints")
+    def api_publish_checkpoints(episode_id: int) -> dict[str, Any]:
+        ep = publisher.get_episode(conn, episode_id)
+        if not ep:
+            raise HTTPException(404, "期次不存在")
+        return publisher.load_publish_checkpoints(int(ep["episode"]))
+
+    @app.post("/api/publish/{episode_id}/checkpoints/clear")
+    def api_publish_checkpoints_clear(episode_id: int, platform: str | None = None) -> dict[str, Any]:
+        ep = publisher.get_episode(conn, episode_id)
+        if not ep:
+            raise HTTPException(404, "期次不存在")
+        publisher.clear_publish_checkpoints(int(ep["episode"]), platform)
+        return {"ok": True, "checkpoints": publisher.load_publish_checkpoints(int(ep["episode"]))}
 
     @app.post("/api/publish/{episode_id}/sync")
     async def api_publish_sync(episode_id: int, req: PublishPlatformReq) -> dict[str, Any]:

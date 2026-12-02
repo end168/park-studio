@@ -39,6 +39,213 @@ import time
 _PREFLIGHT_LOCK = threading.Lock()
 _PREFLIGHT_CACHE: dict[tuple[str, str, str, bool], tuple[float, dict[str, Any]]] = {}
 _PREFLIGHT_TTL_S = 180.0
+_DB_LOCK = threading.Lock()
+
+# 各平台消费的封面画幅规格（流式等封面时各平台只等自己需要的画幅，互不阻塞）
+PLATFORM_COVER_RATIO: dict[str, tuple[str, ...]] = {
+    "youtube": ("16x9", "4x3"),
+    "bilibili": ("4x3", "16x9"),
+    "douyin": ("3x4", "4x3"),
+    "xhs": ("3x4",),
+    "channels": ("3x4", "4x3"),
+    "instagram": ("en_card", "3x4", "4x3"),
+    "meta": ("en_card", "3x4", "4x3"),
+    "tiktok": ("en_card", "3x4"),
+    "x": (),
+    "linkedin": (),
+    "threads": (),
+    "wechat": (),
+}
+
+# DOM 防误触保护：匹配各平台最终发布按钮文字（排除“上传/下一步/存草稿/取消”）
+_PUBLISH_GUARD_JS = r"""(() => {
+  if (window.__psGuardInstalled) {
+    window.__psAutomationActive = true;
+    window.__psUserTakeover = false;
+    return true;
+  }
+  window.__psGuardInstalled = true;
+  window.__psAutomationActive = true;
+  window.__psUserTakeover = false;
+  const BLOCK_RE = /^(发布|立即发布|确认发布|立即投稿|发表|发布作品|发布笔记|发布视频|Publish|Post|Tweet|Submit)$/i;
+  const SAFE_RE = /(草稿|上传|下一步|取消|放弃|关闭|预览|保存|Draft|Upload|Next|Cancel)/i;
+  const isFinalPublishBtn = (el) => {
+    if (!el) return false;
+    const btn = el.closest ? el.closest('button, [role=button], a, input[type=submit]') : el;
+    if (!btn) return false;
+    const txt = ((btn.innerText || btn.value || btn.getAttribute?.('aria-label') || '') + '').trim();
+    if (!txt || SAFE_RE.test(txt)) return false;
+    return BLOCK_RE.test(txt);
+  };
+  document.addEventListener('click', (e) => {
+    if (!isFinalPublishBtn(e.target)) return;
+    if (!e.isTrusted || window.__psAutomationActive) {
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      window.__psBlockedPublishClicks = (window.__psBlockedPublishClicks || 0) + 1;
+    }
+  }, true);
+  const markTakeover = (e) => {
+    if (e.isTrusted && window.__psAutomationActive) {
+      window.__psUserTakeover = true;
+    }
+  };
+  document.addEventListener('pointerdown', markTakeover, true);
+  document.addEventListener('keydown', markTakeover, true);
+  return true;
+})()"""
+
+
+def _file_fingerprint(path: Path | None) -> str:
+    """用大小 + mtime 生成精确本地文件指纹，避免断点续传误复用错文件或旧文件。"""
+    if not path or not path.is_file():
+        return ""
+    try:
+        st = path.stat()
+        return f"{st.st_size}:{int(st.st_mtime)}:{path.name}"
+    except OSError:
+        return ""
+
+
+def _checkpoint_path(ep_num: int) -> Path:
+    ep_dir = config.projects_dir() / f"EP{int(ep_num)}"
+    ep_dir.mkdir(parents=True, exist_ok=True)
+    return ep_dir / "publish_checkpoints.json"
+
+
+def load_publish_checkpoints(ep_num: int) -> dict[str, Any]:
+    """读取期次级别多平台发布断点状态。"""
+    p = _checkpoint_path(ep_num)
+    if not p.is_file():
+        return {"episode": int(ep_num), "platforms": {}}
+    try:
+        data = json.loads(p.read_text(encoding="utf-8"))
+        if isinstance(data, dict) and isinstance(data.get("platforms"), dict):
+            return data
+    except Exception:
+        pass
+    return {"episode": int(ep_num), "platforms": {}}
+
+
+def save_platform_checkpoint(ep_num: int, pid: str, stage: str, **meta: Any) -> dict[str, Any]:
+    """原子持久化单平台发布检查点（支持并发调用与中断续传）。"""
+    with _DB_LOCK:
+        data = load_publish_checkpoints(ep_num)
+        plats = data.setdefault("platforms", {})
+        prev = plats.get(pid) if isinstance(plats.get(pid), dict) else {}
+        rec = {
+            **prev,
+            **{k: v for k, v in meta.items() if v is not None},
+            "stage": stage,
+            "updatedAt": db.now_iso(),
+        }
+        plats[pid] = rec
+        data["updatedAt"] = rec["updatedAt"]
+        p = _checkpoint_path(ep_num)
+        tmp = p.with_suffix(".json.tmp")
+        tmp.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
+        tmp.replace(p)
+        return rec
+
+
+def clear_publish_checkpoints(ep_num: int, pid: str | None = None) -> None:
+    """清除整期或单平台的发布断点。"""
+    with _DB_LOCK:
+        p = _checkpoint_path(ep_num)
+        if pid is None:
+            if p.is_file():
+                p.unlink(missing_ok=True)
+            return
+        data = load_publish_checkpoints(ep_num)
+        if isinstance(data.get("platforms"), dict):
+            data["platforms"].pop(pid, None)
+            p.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
+
+
+def resolve_cover_for_platform(ep: dict[str, Any], pid: str) -> tuple[str, Path | None]:
+    """按平台画幅需求，从 Park Studio 期次记录中解析已就绪的本地封面文件路径。"""
+    ratios = PLATFORM_COVER_RATIO.get(pid, ())
+    if not ratios:
+        return ("none", None)
+    pj = ep.get("publishJson") or {}
+    candidates: dict[str, str] = {
+        "3x4": str(ep.get("coverVPath") or pj.get("cover_v_path") or "").strip(),
+        "4x3": str(ep.get("coverHPath") or pj.get("cover_h_path") or "").strip(),
+        "16x9": str(pj.get("cover_169_path") or ep.get("coverHPath") or pj.get("cover_h_path") or "").strip(),
+        "en_card": str(pj.get("en_card_path") or "").strip(),
+    }
+    for r in ratios:
+        raw = candidates.get(r) or ""
+        if not raw:
+            continue
+        fp = Path(raw).expanduser()
+        if fp.is_file() and fp.stat().st_size > 0:
+            return (r, fp)
+    return (ratios[0], None)
+
+
+async def await_cover_ready(
+    conn: sqlite3.Connection,
+    episode_id: int,
+    pid: str,
+    *,
+    timeout_s: float = 35.0,
+    poll_s: float = 0.35,
+) -> tuple[str, Path | None]:
+    """流式等待单个平台所需画幅的封面落盘（无需等全套 3 比例封面全部生成完毕）。"""
+    ratios = PLATFORM_COVER_RATIO.get(pid, ())
+    if not ratios:
+        return ("none", None)
+    deadline = time.monotonic() + max(0.0, timeout_s)
+    while True:
+        with _DB_LOCK:
+            ep = get_episode(conn, episode_id)
+        if ep:
+            ratio, path = resolve_cover_for_platform(ep, pid)
+            if path is not None:
+                return (ratio, path)
+        if time.monotonic() >= deadline:
+            return (ratios[0], None)
+        await asyncio.sleep(poll_s)
+
+
+def _should_resume_skip(
+    checkpoint: dict[str, Any] | None,
+    task_row: dict[str, Any] | None,
+    *,
+    video_fp: str,
+) -> tuple[bool, str]:
+    """判断断点续传时该平台是否已完成并可直接复用，避免重复上传或覆盖已核验草稿。"""
+    state = str((task_row or {}).get("state") or "")
+    if state == "published":
+        return True, "该平台已发布，断点续传自动跳过"
+    if state == "awaiting_user":
+        cp = checkpoint or {}
+        cp_fp = str(cp.get("videoFingerprint") or "")
+        if not video_fp or not cp_fp or cp_fp == video_fp:
+            return True, "该平台草稿已校验就绪（视频指纹一致），断点续传自动复用"
+    return False, ""
+
+
+async def _install_publish_guard(client: cdp.CDPClient, sid: str) -> bool:
+    try:
+        return bool(await client.evaluate(sid, _PUBLISH_GUARD_JS))
+    except Exception:
+        return False
+
+
+async def _check_user_takeover(client: cdp.CDPClient, sid: str) -> bool:
+    try:
+        return bool(await client.evaluate(sid, "Boolean(window.__psUserTakeover)"))
+    except Exception:
+        return False
+
+
+async def _release_automation_lock(client: cdp.CDPClient, sid: str) -> None:
+    try:
+        await client.evaluate(sid, "(window.__psAutomationActive = false, true)")
+    except Exception:
+        pass
 
 
 def check_mp4_faststart(path: Path) -> dict[str, Any]:
@@ -710,49 +917,109 @@ async def fill_platform(
     pid: str,
     *,
     cfg: dict[str, Any] | None = None,
+    ui_lock: asyncio.Lock | None = None,
+    shared_client: cdp.CDPClient | None = None,
+    resume: bool = False,
+    await_cover: bool = False,
+    cover_wait_timeout_s: float = 35.0,
 ) -> dict[str, Any]:
     """在专用 Chrome (:9333) 打开对应平台创作页、上传成片（若有）、填好标题/正文/标签/封面并截图留档。
 
-    所有平台均严格「只填不点发布」，保留标签页打开供创作者亲自核对后点最后一下发布！
+    工程化护栏：
+    - 支持并发上传 + 单一串行 UI 队列（通过 `ui_lock` 串行化聚焦与输入，避免多平台抢焦点）。
+    - 支持 `resume=True` 断点续传（核对本地文件指纹，已校验就绪/已发平台自动复用跳过）。
+    - 支持 `await_cover=True` 流式等封面（只等待当前平台所需画幅落盘，不等待全套封面出齐）。
+    - 填表期间挂载最终发布按钮 DOM 防误触保护 + 用户接管自动急停；填表结束后解除人工阻塞供创作者亲自点发。
     """
     if pid not in UPLOAD_URLS:
         raise ValueError(f"不支持的平台：{pid}")
-    ep = get_episode(conn, episode_id)
+    with _DB_LOCK:
+        ep = get_episode(conn, episode_id)
     if not ep:
         raise ValueError("找不到该发布期次")
 
     cfg = cfg or config.load_config()
-    st = cdp.ensure_chrome(cfg, foreground=True)
+    ep_num = int(ep["episode"])
+    video_file = Path(ep["videoPath"]).expanduser() if ep.get("videoPath") else None
+    has_video = bool(video_file and video_file.is_file())
+    video_fp = _file_fingerprint(video_file) if has_video else ""
+
+    # 0. 断点续传：核对持久检查点 + 数据库状态，已就绪且文件指纹一致时直接复用跳过
+    if resume:
+        cps = load_publish_checkpoints(ep_num).get("platforms") or {}
+        existing_task = (ep.get("tasks") or {}).get(pid)
+        skip, skip_reason = _should_resume_skip(cps.get(pid), existing_task, video_fp=video_fp)
+        if skip:
+            return {
+                "ok": True,
+                "platform": pid,
+                "state": str((existing_task or {}).get("state") or "awaiting_user"),
+                "reused": True,
+                "detail": skip_reason,
+                "screenshot": str((existing_task or {}).get("screenshot") or ""),
+                "episode": ep,
+            }
+
     title, desc, tags = _copy_for_platform(ep, pid)
     tag_line = " ".join(f"#{t}" for t in tags)
     full_body = f"{desc}\n{tag_line}".strip() if tag_line and "#" not in desc else desc
     # 抖音标题和简介是上下两个紧邻框，若简介与标题相同则只填话题避免重复
     douyin_body = tag_line if (desc == title and tag_line) else full_body
-    video_file = Path(ep["videoPath"]).expanduser() if ep.get("videoPath") else None
-    has_video = bool(video_file and video_file.is_file())
+
+    cover_v_file = Path(ep["coverVPath"]).expanduser() if ep.get("coverVPath") else None
+    has_cover_v = bool(cover_v_file and cover_v_file.is_file())
     cover_h_file = Path(ep["coverHPath"]).expanduser() if ep.get("coverHPath") else None
     has_cover_h = bool(cover_h_file and cover_h_file.is_file())
 
-    shots_dir = config.projects_dir() / f"EP{ep['episode']}" / "publish_shots"
+    shots_dir = config.projects_dir() / f"EP{ep_num}" / "publish_shots"
     shots_dir.mkdir(parents=True, exist_ok=True)
     shot_path = shots_dir / f"{pid}.jpg"
 
     filled_notes: list[str] = []
+    lock = ui_lock or asyncio.Lock()
+
+    def _persist_terminal(state: str, msg: str, *, shot: Path | None = None, cp_stage: str | None = None, extra_cp: dict[str, Any] | None = None) -> dict[str, Any]:
+        ts_now = db.now_iso()
+        shot_s = str(shot) if shot else ""
+        with _DB_LOCK:
+            conn.execute(
+                """INSERT INTO publish_tasks(episode_id, platform, state, detail, url, screenshot_path, metrics_json, updated_at)
+                   VALUES (?,?, ?, ?, '', ?, '{}', ?)
+                   ON CONFLICT(episode_id, platform) DO UPDATE SET
+                     state=excluded.state, detail=excluded.detail,
+                     screenshot_path=CASE WHEN excluded.screenshot_path != '' THEN excluded.screenshot_path ELSE screenshot_path END,
+                     updated_at=excluded.updated_at""",
+                (episode_id, pid, state, msg, shot_s, ts_now),
+            )
+            conn.commit()
+            ep_now = get_episode(conn, episode_id)
+        save_platform_checkpoint(
+            ep_num,
+            pid,
+            cp_stage or state,
+            videoPath=str(video_file) if video_file else "",
+            videoFingerprint=video_fp,
+            error="" if state == "awaiting_user" else msg,
+            **(extra_cp or {}),
+        )
+        return {
+            "ok": state == "awaiting_user",
+            "platform": pid,
+            "state": state,
+            "detail": msg,
+            "reason": "" if state == "awaiting_user" else msg,
+            "screenshot": shot_s,
+            "episode": ep_now,
+        }
 
     def _fail_login(msg: str) -> dict[str, Any]:
-        ts_now = db.now_iso()
-        conn.execute(
-            """INSERT INTO publish_tasks(episode_id, platform, state, detail, url, screenshot_path, metrics_json, updated_at)
-               VALUES (?,?, 'failed', ?, '', '', '{}', ?)
-               ON CONFLICT(episode_id, platform) DO UPDATE SET state='failed', detail=excluded.detail, updated_at=excluded.updated_at""",
-            (episode_id, pid, msg, ts_now),
-        )
-        conn.commit()
-        return {"ok": False, "platform": pid, "state": "failed", "reason": msg}
+        return _persist_terminal("failed", msg, cp_stage="blocked_login")
 
-    async with cdp.CDPClient(st["ws_url"]) as client:
-        tid = await client.create_tab(UPLOAD_URLS[pid], active=True)
-        await client.send("Target.activateTarget", {"targetId": tid})
+    async def _run_with_client(client: cdp.CDPClient) -> dict[str, Any]:
+        nonlocal shot_path, has_cover_v, cover_v_file, has_cover_h, cover_h_file
+        tid = await client.create_tab(UPLOAD_URLS[pid], active=(shared_client is None))
+        if shared_client is None:
+            await client.send("Target.activateTarget", {"targetId": tid})
         await asyncio.sleep(0.8)
         sid = await client.attach(tid)
 
@@ -778,10 +1045,25 @@ async def fill_platform(
         if _is_login_url(href):
             return _fail_login("该平台登录已过期，已在专用 Chrome 打开登录页，扫码后重试")
 
+        guard_ok = await _install_publish_guard(client, sid)
+        save_platform_checkpoint(
+            ep_num,
+            pid,
+            "checked",
+            tabUrl=href,
+            videoPath=str(video_file) if video_file else "",
+            videoFingerprint=video_fp,
+            guardArmed=guard_ok,
+        )
+        if guard_ok:
+            filled_notes.append("发布保护已启用")
+
         # YouTube Studio 需要先点顶部 ↑ 上传按钮才会弹出文件上传框
         if pid == "youtube" and has_video:
-            if await _click_selector(client, sid, "#upload-icon, ytcp-icon-button#upload-icon", wait_s=10.0):
-                await asyncio.sleep(2.0)
+            async with lock:
+                await client.send("Target.activateTarget", {"targetId": tid})
+                if await _click_selector(client, sid, "#upload-icon, ytcp-icon-button#upload-icon", wait_s=10.0):
+                    await asyncio.sleep(2.0)
 
         # 抖音：若顶部弹出「你还有上次未发布的视频，是否继续编辑？[继续编辑][放弃]」，先点「放弃」腾出干净上传区
         if pid == "douyin":
@@ -801,15 +1083,16 @@ async def fill_platform(
                 filled_notes.append("已自动清理上次未发布草稿提示")
 
         # LinkedIn / Instagram / Threads 需要先点「新建帖子」按钮才会弹出编辑器
-        if pid == "linkedin":
-            await _click_selector(client, sid, "button.share-box-feed-entry__trigger, button[aria-label*='Start a post'], button[aria-label*='开始发帖']", wait_s=8.0)
-            await asyncio.sleep(1.5)
-        elif pid == "instagram":
-            await _click_selector(client, sid, "svg[aria-label='New post'], svg[aria-label='新帖子'], a[href='#'] svg[aria-label*='Create']", wait_s=8.0)
-            await asyncio.sleep(1.5)
-        elif pid == "threads":
-            await _click_selector(client, sid, "svg[aria-label='Create'], div[role=button][aria-label*='Create'], div[role=button][aria-label*='发帖']", wait_s=8.0)
-            await asyncio.sleep(1.5)
+        if pid in ("linkedin", "instagram", "threads"):
+            async with lock:
+                await client.send("Target.activateTarget", {"targetId": tid})
+                if pid == "linkedin":
+                    await _click_selector(client, sid, "button.share-box-feed-entry__trigger, button[aria-label*='Start a post'], button[aria-label*='开始发帖']", wait_s=8.0)
+                elif pid == "instagram":
+                    await _click_selector(client, sid, "svg[aria-label='New post'], svg[aria-label='新帖子'], a[href='#'] svg[aria-label*='Create']", wait_s=8.0)
+                elif pid == "threads":
+                    await _click_selector(client, sid, "svg[aria-label='Create'], div[role=button][aria-label*='Create'], div[role=button][aria-label*='发帖']", wait_s=8.0)
+                await asyncio.sleep(1.5)
 
         # 公众号：若已登录首页（URL 带 token），直接跳到新建图文草稿编辑器
         if pid == "wechat":
@@ -823,16 +1106,33 @@ async def fill_platform(
                 )
                 await client.send("Page.navigate", {"url": edit_url}, session_id=client._session_aliases.get(sid, sid))
                 await asyncio.sleep(4.5)
+                await _install_publish_guard(client, sid)
             else:
                 return _fail_login("公众号尚未登录（未检测到 token），请扫码后重试")
 
-        # 1. 按当前平台的载体策略（video / image_text / text）决定上传视频、上传英文图文卡，还是纯文字发帖（绝不把中文口播视频错传给英文图文/文字平台！）
+        if await _check_user_takeover(client, sid):
+            await _release_automation_lock(client, sid)
+            return _persist_terminal("failed", "检测到你已手动接管该标签页，自动化已安全暂停（不影响其他平台）", cp_stage="blocked_takeover")
+
+        # 1. 并行上传阶段（DOM.setFileInputFiles 不抢窗口焦点，多平台可同时传原片）
         strat = platform_strategy_for(pid, cfg)
         fmt = strat["format"]
         pj_cur = ep.get("publishJson") or {}
         en_card_raw = str(pj_cur.get("en_card_path") or "").strip()
         en_card_file = Path(en_card_raw).expanduser() if en_card_raw else None
         has_en_card = bool(en_card_file and en_card_file.is_file())
+
+        # 若是图文平台且开启了流式等封面，等待英文图文卡/竖图就绪再传
+        if fmt == "image_text" and pid != "wechat" and await_cover and not (has_en_card or has_cover_v or has_cover_h):
+            ratio_ready, awaited_img = await await_cover_ready(conn, episode_id, pid, timeout_s=cover_wait_timeout_s)
+            if awaited_img is not None:
+                if ratio_ready == "en_card":
+                    en_card_file, has_en_card = awaited_img, True
+                elif ratio_ready == "3x4":
+                    cover_v_file, has_cover_v = awaited_img, True
+                else:
+                    cover_h_file, has_cover_h = awaited_img, True
+                filled_notes.append(f"流式等图就绪({ratio_ready})")
 
         media_to_upload: Path | None = None
         media_kind = "none"
@@ -878,6 +1178,7 @@ async def fill_platform(
                         tag_lbl = "已自动传英文图文卡" if media_kind == "image" else "已自动选片"
                         filled_notes.append(f"{tag_lbl} {media_to_upload.name}")
                         uploaded_ok = True
+                        save_platform_checkpoint(ep_num, pid, "video_uploaded", mediaPath=str(media_to_upload))
                         await asyncio.sleep(5.0 if pid in ("youtube", "tiktok", "meta") else 3.5)
                         break
                 except Exception:
@@ -887,145 +1188,279 @@ async def fill_platform(
         elif pid in video_required_plats:
             filled_notes.append("未在「发布 → 打包」绑定本地 .mp4（视频平台需先选片才会出现标题和文案框）")
 
-        # 2. 按平台等待输入框挂载并填写标题 / 文案 / 封面（绝不点击最终发布按钮！）
-        try:
-            if pid == "x":
-                if await _focus_and_insert(client, sid, "[data-testid=tweetTextarea_0]", full_body[:275], wait_s=14.0):
-                    filled_notes.append("已自动填入 X 文案")
-                    text_filled_ok = True
-                else:
-                    filled_notes.append("未等到 X 发帖输入框挂载")
-            elif pid == "douyin":
-                if uploaded_ok:
-                    if await _set_input_value(client, sid, "input[placeholder*='标题'], input[placeholder*='作品标题']", title[:30], wait_s=14.0):
-                        filled_notes.append("已填抖音标题")
+        # 2. 单一串行 UI 填写队列：聚焦标签页、检用户接管、填标题/正文/标签
+        async with lock:
+            if await _check_user_takeover(client, sid):
+                await _release_automation_lock(client, sid)
+                return _persist_terminal("failed", "检测到你已手动接管该标签页，自动化已安全暂停（不影响其他平台）", cp_stage="blocked_takeover")
+            await client.send("Target.activateTarget", {"targetId": tid})
+            await asyncio.sleep(0.25)
+            await _install_publish_guard(client, sid)
+            try:
+                if pid == "x":
+                    if await _focus_and_insert(client, sid, "[data-testid=tweetTextarea_0]", full_body[:275], wait_s=14.0):
+                        filled_notes.append("已自动填入 X 文案")
                         text_filled_ok = True
-                    if douyin_body and await _focus_and_insert(client, sid, ".zone-container[contenteditable=true], [contenteditable=true]", douyin_body[:400], wait_s=6.0):
-                        filled_notes.append("已填简介与话题")
+                    else:
+                        filled_notes.append("未等到 X 发帖输入框挂载")
+                elif pid == "douyin":
+                    if uploaded_ok:
+                        if await _set_input_value(client, sid, "input[placeholder*='标题'], input[placeholder*='作品标题']", title[:30], wait_s=14.0):
+                            filled_notes.append("已填抖音标题")
+                            text_filled_ok = True
+                        if douyin_body and await _focus_and_insert(client, sid, ".zone-container[contenteditable=true], [contenteditable=true]", douyin_body[:400], wait_s=6.0):
+                            filled_notes.append("已填简介与话题")
+                            text_filled_ok = True
+                elif pid == "xhs":
+                    if uploaded_ok:
+                        if await _set_input_value(client, sid, "input[placeholder*='标题']", title[:20], wait_s=14.0):
+                            filled_notes.append("已填小红书标题")
+                            text_filled_ok = True
+                        if await _focus_and_insert(client, sid, ".tiptap.ProseMirror, .ProseMirror, #post-textarea, [contenteditable=true]", full_body[:600], wait_s=6.0):
+                            filled_notes.append("已填正文与标签")
+                            text_filled_ok = True
+                elif pid == "bilibili":
+                    if uploaded_ok:
+                        if await _set_input_value(client, sid, "input[placeholder*='标题']", title[:80], wait_s=14.0):
+                            filled_notes.append("已填 B 站标题")
+                            text_filled_ok = True
+                        await client.evaluate(
+                            sid,
+                            """(() => {
+                              for (const btn of document.querySelectorAll('button, .bcc-button, [role=button]')) {
+                                const tx = (btn.innerText || '').trim();
+                                if (tx === '知道了' || tx === '我知道了') { btn.click(); break; }
+                              }
+                            })()""",
+                        )
+                        await asyncio.sleep(0.3)
+                elif pid == "channels":
+                    if uploaded_ok:
+                        if await _focus_and_insert(client, sid, "[contenteditable=true]", full_body[:500], wait_s=12.0):
+                            filled_notes.append("已填视频号描述")
+                            text_filled_ok = True
+                elif pid == "youtube":
+                    if uploaded_ok:
+                        if await _focus_and_insert(client, sid, "#textbox", title[:100], nth=0, clear_first=True, wait_s=14.0):
+                            filled_notes.append("已填 YouTube 标题")
+                            text_filled_ok = True
+                        if full_body and await _focus_and_insert(client, sid, "#textbox", full_body[:4500], nth=1, wait_s=6.0):
+                            filled_notes.append("已填 YouTube 简介与标签")
+                            text_filled_ok = True
+                elif pid == "tiktok":
+                    if uploaded_ok:
+                        if await _focus_and_insert(client, sid, ".public-DraftEditor-content, [contenteditable=true]", full_body[:2000], wait_s=14.0):
+                            filled_notes.append("已填 TikTok 文案与话题")
+                            text_filled_ok = True
+                elif pid in ("instagram", "meta"):
+                    if uploaded_ok:
+                        if await _focus_and_insert(client, sid, "div[role=textbox][contenteditable=true], textarea[aria-label*='caption'], [contenteditable=true]", full_body[:2000], wait_s=12.0):
+                            filled_notes.append(f"已填 {platforms.PLATFORM_SPECS[pid]['name']} 文案")
+                            text_filled_ok = True
+                elif pid == "threads":
+                    if await _focus_and_insert(client, sid, "div[role=textbox][contenteditable=true], [contenteditable=true]", full_body[:480], wait_s=12.0):
+                        filled_notes.append("已填 Threads 文案")
                         text_filled_ok = True
-            elif pid == "xhs":
-                if uploaded_ok:
-                    if await _set_input_value(client, sid, "input[placeholder*='标题']", title[:20], wait_s=14.0):
-                        filled_notes.append("已填小红书标题")
+                elif pid == "linkedin":
+                    if await _focus_and_insert(client, sid, ".ql-editor, div[role=textbox][contenteditable=true]", full_body[:2800], wait_s=12.0):
+                        filled_notes.append("已填 LinkedIn 正文")
                         text_filled_ok = True
-                    if await _focus_and_insert(client, sid, ".tiptap.ProseMirror, .ProseMirror, #post-textarea, [contenteditable=true]", full_body[:600], wait_s=6.0):
-                        filled_notes.append("已填正文与标签")
-                        text_filled_ok = True
-            elif pid == "bilibili":
-                if uploaded_ok:
-                    if await _set_input_value(client, sid, "input[placeholder*='标题']", title[:80], wait_s=14.0):
-                        filled_notes.append("已填 B 站标题")
-                        text_filled_ok = True
-                    # 关闭 B 站首次弹出的「开启通知 → 知道了」引导弹窗
+                elif pid == "wechat":
                     await client.evaluate(
                         sid,
                         """(() => {
-                          for (const btn of document.querySelectorAll('button, .bcc-button, [role=button]')) {
-                            const tx = (btn.innerText || '').trim();
-                            if (tx === '知道了' || tx === '我知道了') { btn.click(); break; }
+                          for (const btn of document.querySelectorAll('button, .weui-desktop-btn')) {
+                            if ((btn.innerText || '').trim() === '我知道了') { btn.click(); break; }
                           }
                         })()""",
                     )
-                    await asyncio.sleep(0.3)
-            elif pid == "channels":
-                if uploaded_ok:
-                    if await _focus_and_insert(client, sid, "[contenteditable=true]", full_body[:500], wait_s=12.0):
-                        filled_notes.append("已填视频号描述")
+                    await asyncio.sleep(0.5)
+                    if await _set_input_value(client, sid, "#title, textarea[placeholder*='标题'], input[placeholder*='标题']", title[:64], wait_s=12.0):
+                        filled_notes.append("已填公众号标题")
                         text_filled_ok = True
-            elif pid == "youtube":
-                if uploaded_ok:
-                    if await _focus_and_insert(client, sid, "#textbox", title[:100], nth=0, clear_first=True, wait_s=14.0):
-                        filled_notes.append("已填 YouTube 标题")
+                    if await _focus_and_insert(client, sid, ".ProseMirror, [contenteditable=true]", full_body[:4000], wait_s=8.0):
+                        filled_notes.append("已填公众号正文草稿")
                         text_filled_ok = True
-                    if full_body and await _focus_and_insert(client, sid, "#textbox", full_body[:4500], nth=1, wait_s=6.0):
-                        filled_notes.append("已填 YouTube 简介与标签")
-                        text_filled_ok = True
-                    if has_cover_h and cover_h_file is not None and await _wait_for_selector(client, sid, "input#file-loader", timeout_s=5.0):
-                        if await client.set_file_input(sid, "input#file-loader", [str(cover_h_file)]):
-                            filled_notes.append(f"已上传 16:9 封面 {cover_h_file.name}")
+            except Exception as exc:
+                filled_notes.append(f"部分字段待人工补全({str(exc)[:40]})")
+
+        if text_filled_ok:
+            save_platform_checkpoint(ep_num, pid, "copy_filled")
+
+        # 3. 流式等封面并在单趟内挂载（锁外等待，绝不阻塞其他平台填写）
+        cover_uploaded_path = ""
+        if pid == "youtube" and uploaded_ok:
+            yt_cover: Path | None = cover_h_file if has_cover_h else None
+            if yt_cover is None and await_cover:
+                _, yt_cover = await await_cover_ready(conn, episode_id, "youtube", timeout_s=cover_wait_timeout_s)
+            if yt_cover is not None and yt_cover.is_file():
+                async with lock:
+                    await client.send("Target.activateTarget", {"targetId": tid})
+                    if await _wait_for_selector(client, sid, "input#file-loader", timeout_s=5.0):
+                        if await client.set_file_input(sid, "input#file-loader", [str(yt_cover)]):
+                            cover_uploaded_path = str(yt_cover)
+                            filled_notes.append(f"已上传 16:9 封面 {yt_cover.name}")
+                            save_platform_checkpoint(ep_num, pid, "cover_uploaded", coverPath=cover_uploaded_path)
                             await asyncio.sleep(1.5)
-            elif pid == "tiktok":
-                if uploaded_ok:
-                    if await _focus_and_insert(client, sid, ".public-DraftEditor-content, [contenteditable=true]", full_body[:2000], wait_s=14.0):
-                        filled_notes.append("已填 TikTok 文案与话题")
-                        text_filled_ok = True
-            elif pid in ("instagram", "meta"):
-                if uploaded_ok:
-                    if await _focus_and_insert(client, sid, "div[role=textbox][contenteditable=true], textarea[aria-label*='caption'], [contenteditable=true]", full_body[:2000], wait_s=12.0):
-                        filled_notes.append(f"已填 {platforms.PLATFORM_SPECS[pid]['name']} 文案")
-                        text_filled_ok = True
-            elif pid == "threads":
-                if await _focus_and_insert(client, sid, "div[role=textbox][contenteditable=true], [contenteditable=true]", full_body[:480], wait_s=12.0):
-                    filled_notes.append("已填 Threads 文案")
-                    text_filled_ok = True
-            elif pid == "linkedin":
-                if await _focus_and_insert(client, sid, ".ql-editor, div[role=textbox][contenteditable=true]", full_body[:2800], wait_s=12.0):
-                    filled_notes.append("已填 LinkedIn 正文")
-                    text_filled_ok = True
-            elif pid == "wechat":
-                # 先关掉公众号编辑器首次弹出的功能引导弹窗（「我知道了」）
-                await client.evaluate(
-                    sid,
-                    """(() => {
-                      for (const btn of document.querySelectorAll('button, .weui-desktop-btn')) {
-                        if ((btn.innerText || '').trim() === '我知道了') { btn.click(); break; }
-                      }
-                    })()""",
-                )
-                await asyncio.sleep(0.5)
-                if await _set_input_value(client, sid, "#title, textarea[placeholder*='标题'], input[placeholder*='标题']", title[:64], wait_s=12.0):
-                    filled_notes.append("已填公众号标题")
-                    text_filled_ok = True
-                if await _focus_and_insert(client, sid, ".ProseMirror, [contenteditable=true]", full_body[:4000], wait_s=8.0):
-                    filled_notes.append("已填公众号正文草稿")
-                    text_filled_ok = True
-        except Exception as exc:
-            filled_notes.append(f"部分字段待人工补全({str(exc)[:40]})")
 
-        # 3. 截取提交前存档 JPEG（不关标签页，留给用户直接核对或重试）
-        try:
-            await client.capture_screenshot(sid, shot_path)
-            filled_notes.append("已截图留档")
-        except Exception:
-            shot_path = None
+        # 4. 串行截取提交前存档 JPEG，并解除自动化操作锁（程序误触仍受拦截，人工点击可顺畅发布）
+        async with lock:
+            await client.send("Target.activateTarget", {"targetId": tid})
+            await asyncio.sleep(0.25)
+            try:
+                await client.capture_screenshot(sid, shot_path)
+                filled_notes.append("已截图留档")
+            except Exception:
+                shot_path = None
+            await _release_automation_lock(client, sid)
 
-    # 4. 严格验证门禁：绝不报「假成功」——视频模式须传视频+填文本，图文模式须传图+填文本，纯文字模式须填入正文！
-    verified = False
-    if pid in video_required_plats or pid in image_required_plats:
-        verified = bool(uploaded_ok and text_filled_ok)
-    else:
-        verified = bool(text_filled_ok)
+        # 5. 严格验证门禁：绝不报「假成功」
+        verified = False
+        if pid in video_required_plats or pid in image_required_plats:
+            verified = bool(uploaded_ok and text_filled_ok)
+        else:
+            verified = bool(text_filled_ok)
 
-    ts = db.now_iso()
-    pname = platforms.PLATFORM_SPECS[pid]["name"]
-    if verified:
-        final_state = "awaiting_user"
-        detail = " · ".join(filled_notes) + " · 请在专用 Chrome 核对后亲自点「发布」"
-    else:
-        final_state = "failed"
-        miss_why = (
-            "视频未成功上传"
-            if (pid in video_required_plats and not uploaded_ok)
-            else ("英文图文卡未成功上传" if (pid in image_required_plats and not uploaded_ok) else "未检测到标题/文案输入框或写入失败")
+        pname = platforms.PLATFORM_SPECS[pid]["name"]
+        if verified:
+            final_state = "awaiting_user"
+            detail = " · ".join(filled_notes) + " · 请在专用 Chrome 核对后亲自点「发布」"
+        else:
+            final_state = "failed"
+            miss_why = (
+                "视频未成功上传"
+                if (pid in video_required_plats and not uploaded_ok)
+                else ("英文图文卡未成功上传" if (pid in image_required_plats and not uploaded_ok) else "未检测到标题/文案输入框或写入失败")
+            )
+            detail = f"填表未通过校验（{miss_why}）：" + " · ".join(filled_notes)
+
+        res = _persist_terminal(
+            final_state,
+            detail,
+            shot=shot_path,
+            cp_stage=final_state,
+            extra_cp={"coverPath": cover_uploaded_path, "guardArmed": guard_ok},
         )
-        detail = f"填表未通过校验（{miss_why}）：" + " · ".join(filled_notes)
+        with _DB_LOCK:
+            db.log_event(conn, f"EP{ep_num}", pname, "专用 Chrome 填表" if verified else "填表校验失败", detail[:60])
+        return res
 
-    conn.execute(
-        """INSERT INTO publish_tasks(episode_id, platform, state, detail, url, screenshot_path, metrics_json, updated_at)
-           VALUES (?,?, ?, ?, '', ?, '{}', ?)
-           ON CONFLICT(episode_id, platform) DO UPDATE SET
-             state=excluded.state, detail=excluded.detail, screenshot_path=excluded.screenshot_path, updated_at=excluded.updated_at""",
-        (episode_id, pid, final_state, detail, str(shot_path) if shot_path else "", ts),
+    if shared_client is not None:
+        return await _run_with_client(shared_client)
+
+    st = cdp.ensure_chrome(cfg, foreground=True)
+    async with cdp.CDPClient(st["ws_url"]) as own_client:
+        return await _run_with_client(own_client)
+
+
+async def fill_platforms_batch(
+    conn: sqlite3.Connection,
+    episode_id: int,
+    platform_ids: list[str],
+    *,
+    cfg: dict[str, Any] | None = None,
+    resume: bool = True,
+    await_cover: bool = True,
+    max_concurrent: int = 5,
+    cover_wait_timeout_s: float = 35.0,
+    cover_generator: Any | None = None,
+    platform_runner: Any | None = None,
+) -> dict[str, Any]:
+    """多平台并发填表调度器（并行检查/并行上传 + 单一串行 UI 队列 + 流式等封面 + 故障隔离与断点续传）。
+
+    保留 Park Studio 自有封面生成逻辑（covers.py）与原生 Chrome CDP，不引入第三方闭源浏览器依赖。
+    """
+    with _DB_LOCK:
+        ep = get_episode(conn, episode_id)
+    if not ep:
+        raise ValueError("找不到该发布期次")
+
+    cfg = cfg or config.load_config()
+    ep_num = int(ep["episode"])
+    targets = [p for p in platform_ids if p in UPLOAD_URLS]
+    if not targets:
+        return {"ok": True, "episodeId": episode_id, "results": {}, "summary": {"total": 0, "ready": 0, "reused": 0, "failed": 0}}
+
+    # 若开启流式等封面且仍有平台缺封面，后台并行启动 Park Studio 自有 covers.py 生图，不阻塞视频上传！
+    bg_cover_task: asyncio.Task[Any] | None = None
+    missing_any_cover = any(
+        PLATFORM_COVER_RATIO.get(pid) and resolve_cover_for_platform(ep, pid)[1] is None
+        for pid in targets
     )
-    conn.commit()
-    db.log_event(conn, f"EP{ep['episode']}", pname, "专用 Chrome 填表" if verified else "填表校验失败", detail[:60])
+    if await_cover and missing_any_cover:
+        if cover_generator is not None:
+            bg_cover_task = asyncio.create_task(asyncio.to_thread(cover_generator))
+        elif ep.get("videoPath") and Path(str(ep["videoPath"])).expanduser().is_file():
+            from . import covers as _covers
+
+            def _gen_own_covers() -> dict[str, Any]:
+                with _DB_LOCK:
+                    return _covers.generate_episode_covers(conn, episode_id, mode="local", headline=ep.get("title") or "", cfg=cfg)
+
+            bg_cover_task = asyncio.create_task(asyncio.to_thread(_gen_own_covers))
+
+    ui_lock = asyncio.Lock()
+    sem = asyncio.Semaphore(max(1, int(max_concurrent)))
+    results: dict[str, Any] = {}
+
+    async def _run_one(pid: str, shared_cli: cdp.CDPClient | None) -> None:
+        async with sem:
+            try:
+                if platform_runner is not None:
+                    results[pid] = await platform_runner(
+                        conn,
+                        episode_id,
+                        pid,
+                        ui_lock=ui_lock,
+                        resume=resume,
+                        await_cover=await_cover,
+                        cover_wait_timeout_s=cover_wait_timeout_s,
+                    )
+                else:
+                    results[pid] = await fill_platform(
+                        conn,
+                        episode_id,
+                        pid,
+                        cfg=cfg,
+                        ui_lock=ui_lock,
+                        shared_client=shared_cli,
+                        resume=resume,
+                        await_cover=await_cover,
+                        cover_wait_timeout_s=cover_wait_timeout_s,
+                    )
+            except Exception as exc:
+                save_platform_checkpoint(ep_num, pid, "failed", error=str(exc))
+                results[pid] = {"ok": False, "platform": pid, "state": "failed", "error": str(exc)}
+
+    if platform_runner is not None:
+        await asyncio.gather(*(_run_one(pid, None) for pid in targets))
+    else:
+        st = cdp.ensure_chrome(cfg, foreground=True)
+        async with cdp.CDPClient(st["ws_url"]) as shared_cli:
+            await asyncio.gather(*(_run_one(pid, shared_cli) for pid in targets))
+
+    cover_task_result: Any = None
+    if bg_cover_task is not None:
+        try:
+            cover_task_result = await bg_cover_task
+        except Exception as exc:
+            cover_task_result = {"ok": False, "error": str(exc)}
+
+    ready_cnt = sum(1 for r in results.values() if r.get("ok"))
+    reused_cnt = sum(1 for r in results.values() if r.get("reused"))
+    failed_cnt = len(targets) - ready_cnt
     return {
-        "ok": verified,
-        "platform": pid,
-        "state": final_state,
-        "detail": detail,
-        "screenshot": str(shot_path) if shot_path else "",
-        "episode": get_episode(conn, episode_id),
+        "ok": ready_cnt > 0 or len(targets) == 0,
+        "episodeId": episode_id,
+        "results": results,
+        "summary": {
+            "total": len(targets),
+            "ready": ready_cnt,
+            "reused": reused_cnt,
+            "failed": failed_cnt,
+        },
+        "coverTask": cover_task_result,
+        "checkpoints": load_publish_checkpoints(ep_num),
     }
 
 

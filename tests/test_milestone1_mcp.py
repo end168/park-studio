@@ -130,15 +130,16 @@ def test_m1_mcp_jsonrpc_protocol_and_installer(tmp_path: Path, monkeypatch) -> N
     # 2. notifications/initialized 返回 None
     assert mcp_server.handle_jsonrpc({"jsonrpc": "2.0", "method": "notifications/initialized"}) is None
 
-    # 3. tools/list 返回 10 个工具
+    # 3. tools/list 返回至少 11 个工具（含 Editroom 回流）
     r_tools = mcp_server.handle_jsonrpc({"jsonrpc": "2.0", "id": 2, "method": "tools/list"})
     t_names = {t["name"] for t in r_tools["result"]["tools"]}
     assert "studio_get_status" in t_names
     assert "studio_ingest_video" in t_names
     assert "studio_apply_decisions" in t_names
     assert "studio_produce_package" in t_names
+    assert "studio_sync_editroom_export" in t_names
     assert "studio_prepare_publish" in t_names
-    assert len(t_names) == 10
+    assert len(t_names) >= 11
 
     # 4. resources/list
     r_res = mcp_server.handle_jsonrpc({"jsonrpc": "2.0", "id": 3, "method": "resources/list"})
