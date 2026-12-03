@@ -198,6 +198,11 @@ def get_studio_status(conn: sqlite3.Connection, cfg: dict[str, Any] | None = Non
         else:
             unconnected.append(entry)
 
+    try:
+        inbox_unread = int(conn.execute("SELECT COUNT(*) AS c FROM inbox_items WHERE status='unread'").fetchone()["c"])
+    except Exception:
+        inbox_unread = 0
+
     return {
         "ok": True,
         "activeItem": item,
@@ -207,6 +212,8 @@ def get_studio_status(conn: sqlite3.Connection, cfg: dict[str, Any] | None = Non
         "workflows": list_workflows(),
         "editroom": editroom.probe_editroom(cfg),
         "editEnginePreference": str(cfg.get("editEngine") or "auto"),
+        "inboxUnreadCount": inbox_unread,
+        "watchDir": str(Path(str(cfg.get("watchDir") or "~/Movies/ParkStudio/Inbox")).expanduser()),
         "nextForAgent": _build_agent_hint(item, goals_summary),
         "rules": [
             "严禁代写初稿或擅自替用户挑题：核心选题和口播稿必须来自用户本人。",

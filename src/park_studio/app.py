@@ -1,7 +1,9 @@
 """Park Studio FastAPI 后端：真实 SQLite 持久化 + Obsidian 只读扫描 + 本地 AI CLI（Gemini/Claude/Codex）+ worktable.json 导出。"""
 from __future__ import annotations
 
+from contextlib import asynccontextmanager
 import json
+import os
 import sqlite3
 from pathlib import Path
 from typing import Any
@@ -11,7 +13,7 @@ from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
-from . import ai, benchmarks, cdp, config, covers, cutter, daemon, dailies, db, deps, editroom, events, materials, metrics, mcp_server, platforms, projects, publisher, studiopos, vault, workflow
+from . import ai, benchmarks, cdp, config, covers, cutter, daemon, dailies, db, deps, editroom, events, materials, metrics, mcp_server, platforms, proactive, projects, publisher, studiopos, vault, workflow
 
 STATIC_DIR = Path(__file__).resolve().parent / "static"
 
@@ -337,6 +339,16 @@ class McpInstallReq(BaseModel):
     target: str = "antigravity"
 
 
+class InboxAckReq(BaseModel):
+    status: str = "done"
+
+
+class ProactiveScanReq(BaseModel):
+    scan_folder: bool = True
+    scan_signals: bool = True
+    notify: bool = True
+
+
 def _row_topic(r) -> dict[str, Any]:
     return {
         "id": r["id"],
@@ -381,12 +393,25 @@ def _parse_ver_tuple(ver: str) -> tuple[int, ...]:
     return tuple(nums or [0])
 
 
-def create_app(db_file: Path | None = None) -> FastAPI:
+def create_app(db_file: Path | None = None, *, start_proactive: bool | None = None) -> FastAPI:
     from . import __version__
 
-    app = FastAPI(title="Park Studio", version=__version__)
     conn = db.connect(db_file)
     db.init_db(conn)
+    run_bg = (db_file is None and os.environ.get("PARK_STUDIO_PROACTIVE", "1") != "0") if start_proactive is None else bool(start_proactive)
+    watcher = proactive.ProactiveWatcher(conn) if run_bg else None
+
+    @asynccontextmanager
+    async def _lifespan(_app: FastAPI):
+        if watcher is not None:
+            watcher.start()
+        try:
+            yield
+        finally:
+            if watcher is not None:
+                watcher.stop()
+
+    app = FastAPI(title="Park Studio", version=__version__, lifespan=_lifespan)
 
     @app.get("/api/health")
     def health() -> dict[str, Any]:
@@ -515,6 +540,8 @@ def create_app(db_file: Path | None = None) -> FastAPI:
             "pipeline": _build_pipeline(cfg),
             "workflowItem": workflow.load_active_item(conn),
             "workflows": workflow.list_workflows(),
+            "inbox": proactive.list_inbox(conn, include_done=False),
+            "proactive": proactive.get_proactive_status(conn, cfg),
         }
 
     def _build_lifecycle(cfg: dict[str, Any] | None = None) -> list[dict[str, Any]]:
@@ -972,6 +999,47 @@ def create_app(db_file: Path | None = None) -> FastAPI:
             raise HTTPException(400, str(exc)) from exc
         db.log_event(conn, "系统", "Editroom MCP", f"接入 {req.target}", res["path"])
         return res
+
+    @app.get("/api/inbox")
+    def api_inbox_list(include_done: bool = False) -> dict[str, Any]:
+        cfg = config.load_config()
+        return {
+            "ok": True,
+            "items": proactive.list_inbox(conn, include_done=include_done),
+            "proactive": proactive.get_proactive_status(conn, cfg),
+        }
+
+    @app.post("/api/inbox/{item_id}/ack")
+    def api_inbox_ack(item_id: int, req: InboxAckReq | None = None) -> dict[str, Any]:
+        st = (req.status if req else "done") or "done"
+        try:
+            res = proactive.ack_inbox_item(conn, item_id, st)
+        except ValueError as exc:
+            raise HTTPException(404, str(exc)) from exc
+        return {
+            **res,
+            "items": proactive.list_inbox(conn, include_done=False),
+            "proactive": proactive.get_proactive_status(conn, config.load_config()),
+        }
+
+    @app.get("/api/proactive/status")
+    def api_proactive_status() -> dict[str, Any]:
+        cfg = config.load_config()
+        return {"ok": True, **proactive.get_proactive_status(conn, cfg)}
+
+    @app.post("/api/proactive/scan")
+    def api_proactive_scan(req: ProactiveScanReq | None = None) -> dict[str, Any]:
+        r = req or ProactiveScanReq()
+        cfg = config.load_config()
+        folder_res = proactive.scan_watch_folder_once(conn, cfg, stable_sec=0.0, notify=r.notify) if r.scan_folder else None
+        sig_res = proactive.scan_signals_once(conn, cfg, notify=r.notify) if r.scan_signals else None
+        return {
+            "ok": True,
+            "folder": folder_res,
+            "signals": sig_res,
+            "items": proactive.list_inbox(conn, include_done=False),
+            "proactive": proactive.get_proactive_status(conn, cfg),
+        }
 
     @app.post("/api/workflow/clear")
     def api_workflow_clear(req: WorkflowClearReq | None = None) -> dict[str, Any]:

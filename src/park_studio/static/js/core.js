@@ -827,6 +827,8 @@
       if (b.pipeline) PS.S.pipeline = b.pipeline;
       if ('workflowItem' in b) PS.S.workflowItem = b.workflowItem || null;
       if (Array.isArray(b.workflows)) PS.S.workflows = b.workflows;
+      if (Array.isArray(b.inbox)) PS.S.inbox = b.inbox;
+      if (b.proactive) PS.S.proactive = b.proactive;
       PS.S.needsOnboarding = !!b.needsOnboarding;
       PS.lastSyncError = '';
       PS.save();
@@ -1114,7 +1116,7 @@
           PS.route();
         }
       };
-      ['item_started', 'titles_ready', 'decisions_applied', 'package_ready', 'publish_ready', 'stage_changed'].forEach(t => {
+      ['item_started', 'titles_ready', 'decisions_applied', 'editroom_handoff', 'package_ready', 'publish_ready', 'stage_changed', 'inbox_updated'].forEach(t => {
         liveES.addEventListener(t, onAgentEvent);
       });
       liveES.onerror = () => { PS.liveConnected = false; };

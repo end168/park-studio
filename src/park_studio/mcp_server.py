@@ -165,6 +165,28 @@ TOOLS: list[dict[str, Any]] = [
         "description": "触发本机专用 Chrome 采集全平台最新粉丝数与视频播放触达数据，刷新每周 KPI 与 30 天触达进度。",
         "inputSchema": {"type": "object", "properties": {}, "additionalProperties": False},
     },
+    {
+        "name": "studio_get_inbox",
+        "description": "读取 Park Studio 首页主动收件箱未读提醒（新原片入库、24h/72h 爆款信号、KPI 节拍与停滞待拍板）以及原片目录监听/静默时段状态。",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "include_done": {"type": "boolean", "default": False, "description": "是否包含已处理/已忽略的历史提醒"}
+            },
+        },
+    },
+    {
+        "name": "studio_scan_proactive",
+        "description": "立即扫描原片监听目录（~/Movies/ParkStudio/Inbox）与 24h/72h 爆款/KPI 信号，刷新首页收件箱（静默时段内严禁外发弹窗或飞书）。",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "scan_folder": {"type": "boolean", "default": True},
+                "scan_signals": {"type": "boolean", "default": True},
+                "notify": {"type": "boolean", "default": True},
+            },
+        },
+    },
 ]
 
 
@@ -261,6 +283,15 @@ def dispatch_tool(name: str, args: dict[str, Any] | None = None, *, base_url: st
             "worksCollected": m_res.get("collected", 0),
             "status": st,
         }
+    if name == "studio_get_inbox":
+        inc = "true" if a.get("include_done") else "false"
+        return _call_backend("GET", f"/api/inbox?include_done={inc}", base_url=base_url, timeout=20.0)
+    if name == "studio_scan_proactive":
+        return _call_backend("POST", "/api/proactive/scan", {
+            "scan_folder": bool(a.get("scan_folder", True)),
+            "scan_signals": bool(a.get("scan_signals", True)),
+            "notify": bool(a.get("notify", True)),
+        }, base_url=base_url, timeout=180.0)
     raise ValueError(f"未知的 MCP 工具：{name}")
 
 

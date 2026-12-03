@@ -12,7 +12,7 @@ from park_studio import app as app_mod, config, covers, events, mcp_server, publ
 def test_m1_workflow_sop_end_to_end_and_sse_events(tmp_path: Path, monkeypatch) -> None:
     """完整跑通 SOP：登记选题 → 接管原片（Hook+6标题+A/B-roll）→ 人类拍板（动效档位+封面想法）→ 出厂打包 → 归档清零。"""
     monkeypatch.setenv("PARK_STUDIO_DATA", str(tmp_path / "data"))
-    config.save_config({"obsidianPath": str(tmp_path / "empty"), "projectRoot": str(tmp_path / "exports")})
+    config.save_config({"obsidianPath": str(tmp_path / "empty"), "projectRoot": str(tmp_path / "exports"), "editEngine": "ffmpeg"})
     db_path = tmp_path / "data" / "studio.db"
     client = TestClient(app_mod.create_app(db_path))
 

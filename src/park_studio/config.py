@@ -17,6 +17,16 @@ DEFAULT_CONFIG: dict[str, Any] = {
     "cutAgentAllowExec": False,     # 是否授权剪辑 Agent 在当前视频工程目录内读写文件并执行剪辑/封面脚本
     "editEngine": "auto",           # auto（中/重动效且 Editroom 在线时直连）| ffmpeg | editroom
     "editroomMcpUrl": "http://127.0.0.1:47920/mcp",
+    "proactiveEnabled": True,       # Milestone 2 主动性引擎总开关
+    "watchEnabled": True,           # 原片目录自动监听开关
+    "watchDir": "~/Movies/ParkStudio/Inbox",
+    "watchPollSec": 8,              # 目录监听轮询间隔（秒）
+    "signalPollSec": 900,           # 24h/72h 爆款与 KPI 信号巡检间隔（秒）
+    "proactiveQuietStart": "17:30", # 静默开始时间（不弹系统通知与飞书，仅静默写入收件箱）
+    "proactiveQuietEnd": "11:00",   # 静默结束时间（默认仅在 11:00-17:30 主动推送）
+    "proactiveNotifyMac": True,
+    "proactiveNotifyFeishu": True,
+    "viralMultiplier": 1.8,         # 24h/72h 播放达历史中位数多少倍触发爆款信号
     "apiBaseUrl": "https://api.deepseek.com/v1",
     "apiKey": "",
     "apiModel": "deepseek-chat",

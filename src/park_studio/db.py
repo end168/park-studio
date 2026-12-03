@@ -182,6 +182,21 @@ CREATE TABLE IF NOT EXISTS daemon_logs (
     result TEXT NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS inbox_items (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    dedup_key TEXT NOT NULL UNIQUE,
+    kind TEXT NOT NULL,
+    severity TEXT NOT NULL DEFAULT 'normal',
+    title TEXT NOT NULL,
+    body TEXT NOT NULL DEFAULT '',
+    route TEXT NOT NULL DEFAULT '#dashboard',
+    payload_json TEXT NOT NULL DEFAULT '{}',
+    status TEXT NOT NULL DEFAULT 'unread',
+    notified_at TEXT DEFAULT NULL,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS platform_status (
     platform TEXT PRIMARY KEY,
     state TEXT NOT NULL DEFAULT 'warn',

@@ -392,6 +392,43 @@
         </div>
       </section>
 
+      ${(() => {
+        const inbox = Array.isArray(PS.S.inbox) ? PS.S.inbox : [];
+        const pro = PS.S.proactive || {};
+        const quietBadge = pro.isQuietNow
+          ? `<span class="pill" style="font-size:11px" title="静默时段内不弹系统通知和飞书，仅静默写入收件箱">🌙 静默护栏中（${PS.esc(pro.quietStart || '17:30')}–${PS.esc(pro.quietEnd || '11:00')}）</span>`
+          : `<span class="pill good" style="font-size:11px">● 主动巡检在线</span>`;
+        const watchTxt = pro.watchDir ? `<code class="mono" style="font-size:11px">${PS.esc(pro.watchDir)}</code>` : '';
+        const listHtml = inbox.length
+          ? `<div class="stack tight" style="margin-top:10px">${inbox.slice(0, 5).map(it => {
+              const pCls = it.severity === 'good' ? 'good' : it.severity === 'high' ? 'accent' : '';
+              const kindLbl = it.kind === 'viral_signal' ? '爆款信号' : it.kind === 'raw_video' ? '新原片' : it.kind === 'kpi_pace' ? 'KPI 节拍' : '待拍板';
+              return `<div class="row" style="padding:10px 12px;border-radius:10px;background:var(--sunk);gap:10px;align-items:flex-start;flex-wrap:wrap">
+                <span class="pill ${pCls}" style="font-size:11px;flex-shrink:0">${kindLbl}</span>
+                <div class="min0 grow">
+                  <div style="font-size:13.5px;font-weight:700;color:var(--ink)">${PS.esc(it.title)}</div>
+                  <div class="sub" style="font-size:12px;margin-top:2px;line-height:1.5">${PS.esc(it.body)}</div>
+                </div>
+                <div class="row" style="gap:6px;flex-shrink:0">
+                  ${it.route ? `<a class="btn primary s" href="${PS.esc(it.route)}">去处理 ›</a>` : ''}
+                  <button type="button" class="btn s" data-inbox-ack="${it.id}" data-inbox-st="done">已处理</button>
+                  <button type="button" class="btn ghost s" data-inbox-ack="${it.id}" data-inbox-st="dismissed">忽略</button>
+                </div>
+              </div>`;
+            }).join('')}</div>`
+          : `<div class="sub" style="font-size:12px;margin-top:6px">暂无未读主动提醒。把拍好的 <code class="mono">.mp4/.mov</code> 丢进 ${watchTxt || '监听目录'}，后台会自动转写、出 3 秒 Hook 与 6 标题并推到这里等你拍板。</div>`;
+        return `<section class="card" aria-label="主动收件箱">
+          <div class="row" style="gap:8px;flex-wrap:wrap;align-items:center">
+            <h3 style="margin:0;font-size:14.5px">主动收件箱${inbox.length ? ` <span class="pill accent" style="font-size:11px;vertical-align:1px">${inbox.length}</span>` : ''}</h3>
+            ${quietBadge}
+            <span class="sub" style="font-size:11.5px">原片监听：${watchTxt || '~/Movies/ParkStudio/Inbox'}</span>
+            <span class="grow"></span>
+            <button type="button" class="btn ghost s" id="proactiveScanBtn" style="height:26px;padding:0 10px;font-size:12px">立即巡检</button>
+          </div>
+          ${listHtml}
+        </section>`;
+      })()}
+
       <section class="card">
         <div class="card-h" style="flex-wrap:wrap;gap:8px">
           <h3>数据趋势</h3>
@@ -538,6 +575,39 @@
     main.querySelector('#focusAutopilotBtn')?.addEventListener('click', openAutopilotModal);
     main.querySelector('#focusImportBtn')?.addEventListener('click', openQuickImportModal);
     main.querySelector('#focusGoBtn')?.addEventListener('click', () => goPipelineItem(focusItem));
+    main.querySelector('#proactiveScanBtn')?.addEventListener('click', async e => {
+      const btn = e.currentTarget;
+      btn.disabled = true;
+      btn.textContent = '巡检中…';
+      try {
+        const res = await PS.api('POST', '/api/proactive/scan', { scan_folder: true, scan_signals: true, notify: false });
+        PS.S.inbox = res.items || [];
+        PS.S.proactive = res.proactive || PS.S.proactive;
+        PS.save();
+        const addN = (res.folder?.ingested?.length || 0) + (res.folder?.queued?.length || 0) + (res.signals?.createdCount || 0);
+        PS.toast(addN ? `巡检完成：发现 ${addN} 条新提醒 ✓` : '巡检完成：暂无新提醒 ✓', 'good');
+        PS.pages.dashboard();
+      } catch (err) {
+        PS.toast(err.message || '巡检失败', 'warn');
+        btn.disabled = false;
+        btn.textContent = '立即巡检';
+      }
+    });
+    main.querySelectorAll('[data-inbox-ack]').forEach(b => b.onclick = async () => {
+      const id = Number(b.dataset.inboxAck);
+      const st = b.dataset.inboxSt || 'done';
+      b.disabled = true;
+      try {
+        const res = await PS.api('POST', `/api/inbox/${id}/ack`, { status: st });
+        PS.S.inbox = res.items || [];
+        PS.S.proactive = res.proactive || PS.S.proactive;
+        PS.save();
+        PS.pages.dashboard();
+      } catch (err) {
+        PS.toast(err.message || '操作失败', 'warn');
+        b.disabled = false;
+      }
+    });
     main.querySelector('#focusTrashBtn')?.addEventListener('click', async e => {
       e.currentTarget.disabled = true;
       try {
