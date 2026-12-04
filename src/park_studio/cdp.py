@@ -455,18 +455,25 @@ async def import_cookies(in_path: Path, cfg: dict[str, Any] | None = None) -> di
     imported = 0
     failed = 0
     async with CDPClient(st["ws_url"], cmd_timeout=30.0) as client:
-        # 分批注入，避免单条坏 cookie 影响整批导入
-        batch_size = 100
-        for i in range(0, len(cleaned), batch_size):
-            chunk = cleaned[i : i + batch_size]
-            try:
-                await client.send("Storage.setCookies", {"cookies": chunk})
-                imported += len(chunk)
-            except Exception:
-                for one in chunk:
-                    try:
-                        await client.send("Storage.setCookies", {"cookies": [one]})
-                        imported += 1
-                    except Exception:
-                        failed += 1
+        # 通过临时页面会话调用 Network.setCookies（兼容所有 Chrome 版本，不依赖 BrowserContext 管理权限）
+        tid = await client.create_tab("about:blank", active=False)
+        try:
+            sid = await client.attach(tid)
+            await client.send("Network.enable", {}, session_id=sid)
+            # 分批注入，避免单条坏 cookie 影响整批导入
+            batch_size = 80
+            for i in range(0, len(cleaned), batch_size):
+                chunk = cleaned[i : i + batch_size]
+                try:
+                    await client.send("Network.setCookies", {"cookies": chunk}, session_id=sid)
+                    imported += len(chunk)
+                except Exception:
+                    for one in chunk:
+                        try:
+                            await client.send("Network.setCookies", {"cookies": [one]}, session_id=sid)
+                            imported += 1
+                        except Exception:
+                            failed += 1
+        finally:
+            await client.close_tab(tid)
     return {"ok": True, "path": str(src), "imported": imported, "failed": failed}
