@@ -8,12 +8,12 @@
 
 [![Python](https://img.shields.io/badge/python-3.11+-blue.svg)](https://python.org)
 [![FastAPI](https://img.shields.io/badge/FastAPI-local-009688.svg)](https://fastapi.tiangolo.com)
-[![MCP Server](https://img.shields.io/badge/MCP-10%20Tools%20%2B%20SSE-6e40c9.svg)](#agent-first--mcp-live-canvas)
+[![MCP Server](https://img.shields.io/badge/MCP-15%20Tools%20%2B%20SSE-6e40c9.svg)](#agent-first--mcp-live-canvas)
 [![macOS App](https://img.shields.io/badge/macOS-WKWebView%20DMG-111111.svg)](https://github.com/zinan92/park-studio/releases/latest)
-[![Tests](https://img.shields.io/badge/tests-42%20passed-22a06b.svg)](#testing)
+[![Tests](https://img.shields.io/badge/tests-55%20passed-22a06b.svg)](#testing)
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
 
-**An open-source, Agent-First local Creator OS uniting Goal & Reach KPIs → Single-Item Lifecycle SOP → Dual-Mode Local Video Cutting → 3-Ratio Covers & ZH→EN Localization → 12-Platform Opt-In CDP Draft Auto-Fill → Real Cross-Platform Reach Analytics. 100% on your disk.**
+**An open-source, Agent-First proactive local Creator OS uniting Goal & Reach KPIs → Proactive Raw-Video Watcher & 24h/72h Viral Signals → Single-Item SOP → Built-in Cut / Editroom MCP Timeline Bridge → 3-Ratio Covers & ZH→EN Localization → Official Platform CLI First (Douyin `douyin-open-cli`) + Hardened 12-Platform Concurrent CDP Fallback → Real Cross-Platform Reach Analytics. 100% on your disk.**
 
 [Agent-First & MCP](#agent-first--mcp-live-canvas) · [Screenshots](#screenshots) · [Quick Start](#quick-start) · [Architecture](#architecture) · [Safety Boundaries](#safety-boundaries) · [API Reference](#api-reference) · [For AI Agents](#for-ai-agents)
 
@@ -34,7 +34,7 @@ fail Video upload box not found         -> Strict read-back gate marks Failed wi
 fail No published works collected yet   -> Strict zero-fake-data empty states with 1-click Sync button
 ```
 
-Adapters: `mcp (stdio · 10 tools)` · `sse (/api/events)` · `gemini-api` · `agy (Antigravity CLI)` · `gemini` · `claude` · `codex` · `openai-compatible api` · `mlx-whisper` · `faster-whisper` · `chrome-cdp (:9333)`
+Adapters: `mcp (stdio · 15 tools)` · `sse (/api/events)` · `douyin-open-cli (official CLI first)` · `editroom (MCP bridge :47920)` · `proactive-watcher (folder + 24h/72h signals)` · `gemini-api` · `agy` · `claude` · `codex` · `mlx-whisper` · `faster-whisper` · `chrome-cdp (:9333 fallback)`
 
 ---
 
@@ -159,8 +159,12 @@ Default local endpoint: `http://127.0.0.1:8792`
 | `POST` | `/api/workflow/start` | Register creator's own topic & script into the active pipeline |
 | `POST` | `/api/workflow/ingest-video` | Ingest raw `.mp4/.mov` → transcribe, A/B-roll plan, 3s Hook ideas & 6 motive titles |
 | `POST` | `/api/workflow/decide` | Apply human decisions (title, Hook, `light/medium/heavy` motion, cover idea) |
-| `POST` | `/api/workflow/produce` | Generate 3-ratio covers & localized multi-platform copy/cards + live preview |
-| `POST` | `/api/workflow/prepare-publish` | Auto-fill enabled platforms via isolated Chrome CDP (stops for human approval) |
+| `POST` | `/api/workflow/produce` | Produce package — hands off to Editroom MCP (`editSpec`) when online for medium/heavy edits, or generates 3-ratio covers & copy directly |
+| `POST` | `/api/workflow/sync-editroom-export` | Sync Editroom GUI exported `.mp4` back into the active episode and finish covers & localization |
+| `POST` | `/api/workflow/prepare-publish` | Run Official Platform CLI preflight / concurrent Chrome CDP batch fill (resume checkpoints, streaming cover wait & DOM safety guards) |
+| `GET` / `POST` | `/api/cli-adapters` · `/api/publish/{id}/commit-cli` | Inspect official platform CLI adapters (Douyin `douyin-open-cli` first; automatic CDP fallback) & commit explicit human-confirmed publish |
+| `GET` / `POST` | `/api/inbox` · `/api/proactive/scan` | Read Home Inbox (raw-video watcher, 24h/72h viral signals, KPI pace, quiet hours) & trigger on-demand scan |
+| `GET` / `POST` | `/api/editroom/status` · `/api/editroom/install-mcp` | Probe local Editroom MCP (`:47920`) or install Editroom MCP config |
 | `GET` / `POST` | `/api/pipeline` · `/api/lifecycle/purge` | View active pipeline & recycle bin; restore or permanently purge for Clean Slate |
 | `GET` / `POST` | `/api/mcp/config` · `/api/mcp/install` | Print MCP config or install into Antigravity / Claude Code / Codex |
 
@@ -170,7 +174,7 @@ Default local endpoint: `http://127.0.0.1:8792`
 
 ```bash
 PYTHONPATH=src python3 -m pytest -v
-# ==================== 42 passed ====================
+# ==================== 55 passed ====================
 ```
 
 ---
@@ -206,10 +210,15 @@ mcp_tools:
   - studio_ingest_video
   - studio_apply_decisions
   - studio_produce_package
+  - studio_sync_editroom_export
   - studio_prepare_publish
+  - studio_commit_cli_publish
   - studio_mark_published
   - studio_archive_item
   - studio_collect_metrics
+  - studio_get_inbox
+  - studio_scan_proactive
+  - studio_cli_adapters_status
 install_command: bash scripts/install.sh && park-studio mcp install antigravity
 start_command: PYTHONPATH=src python3 -m park_studio.server serve --host 127.0.0.1 --port 8792
 health_check: GET /api/health

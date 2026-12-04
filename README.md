@@ -8,12 +8,12 @@
 
 [![Python](https://img.shields.io/badge/python-3.11+-blue.svg)](https://python.org)
 [![FastAPI](https://img.shields.io/badge/FastAPI-local-009688.svg)](https://fastapi.tiangolo.com)
-[![MCP Server](https://img.shields.io/badge/MCP-10%20Tools%20%2B%20SSE-6e40c9.svg)](#agent-first--mcp-实时联动)
+[![MCP Server](https://img.shields.io/badge/MCP-15%20Tools%20%2B%20SSE-6e40c9.svg)](#agent-first--mcp-实时联动)
 [![macOS App](https://img.shields.io/badge/macOS-WKWebView%20DMG-111111.svg)](https://github.com/zinan92/park-studio/releases/latest)
-[![Tests](https://img.shields.io/badge/tests-42%20passed-22a06b.svg)](#验证与测试)
+[![Tests](https://img.shields.io/badge/tests-55%20passed-22a06b.svg)](#验证与测试)
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
 
-**开源本地、Agent-First 的一人多平台内容中控：把「目标 KPI → 单条 Item 生命周期 → 双模式本地剪辑 → 3 比例封面与中英本地化 → 12 平台按需半自动填表 → 全网真实触达复盘」收拢进本地 SQLite + 标准 MCP Server，数据 100% 留在你的硬盘。**
+**开源本地、Agent-First 的主动多平台内容中控：把「目标 KPI → 单条 Item 生命周期 → 主动原片目录监听 & 24h/72h 爆款信号 → 内置剪辑 / Editroom 多轨精剪桥接 → 3 比例封面与中英本地化 → 官方平台 CLI 优先（抖音 `douyin-open-cli`）+ 12 平台并发 CDP 自动回退 → 全网真实触达复盘」收拢进本地 SQLite + 标准 MCP Server，数据 100% 留在你的硬盘。**
 
 [Agent-First + MCP](#agent-first--mcp-实时联动) · [长什么样](#长什么样) · [核心理念](#核心理念) · [快速开始](#快速开始) · [架构](#架构) · [安全边界](#安全边界) · [API 参考](#api-参考) · [For AI Agents](#for-ai-agents)
 
@@ -34,7 +34,7 @@ fail 本地 AI CLI 报错或偶发网络波动      → 自动 3 次退避重试
 fail 尚未采集任何已发作品               → 严格零假数据，大屏与复盘页如实显示空态与采数入口
 ```
 
-Adapters: `mcp (stdio · 10 tools)` · `sse (/api/events)` · `gemini-api` · `agy (Antigravity CLI)` · `gemini` · `claude` · `codex` · `openai-compatible api` · `mlx-whisper` · `faster-whisper` · `chrome-cdp (:9333)`
+Adapters: `mcp (stdio · 15 tools)` · `sse (/api/events)` · `douyin-open-cli (official CLI first)` · `editroom (MCP bridge :47920)` · `proactive-watcher (folder + 24h/72h signals)` · `gemini-api` · `agy` · `claude` · `codex` · `mlx-whisper` · `faster-whisper` · `chrome-cdp (:9333 fallback)`
 
 ---
 
@@ -190,12 +190,12 @@ park-studio cookies import ~/Downloads/park-cookies.json
 
 | 模块 | 核心能力 | 交付产物 |
 |---|---|---|
-| **中控 & 目标 KPI** | 唯一在制焦点卡、每周发布 KPI（默认 3 条/周）+ 30 天触达目标倒推公式、全平台粉丝占比 + 每期触达 / 双向涨掉粉图、**流水线 · 回收站（Clean Slate 清空）** | 目标进度盘、可恢复/彻底清理的回收站 |
-| **Agent MCP & SSE** | 10 个标准 MCP Tools（零额外依赖 stdio）、3 套 SOP 模板、严格人机硬边界、`GET /api/events` SSE 面板实时联动 | 外部 Agent 直接驱动整条流程，面板边聊边预览 |
+| **中控 & 主动收件箱（M2）** | 唯一在制焦点卡、每周发布 KPI（默认 3 条/周）+ 30 天触达目标倒推公式、**原片监听目录（`~/Movies/ParkStudio/Inbox` 丢入 `.mp4` 自动转写并出 6 标题）**、**24h/72h 爆款信号巡检**、静默时段护栏（默认 `17:30–11:00` 不弹窗不推飞书）与 **流水线 · 回收站** | 目标进度盘、首页主动收件箱、Clean Slate 回收站 |
+| **Agent MCP & SSE** | **15 个标准 MCP Tools**（零额外依赖 stdio）、3 套 SOP 模板、严格人机硬边界、`GET /api/events` SSE 面板实时联动 | 外部 Agent 直接驱动整条流程，面板边聊边预览 |
 | **选题与素材** | Obsidian 日报 / 搞钱卡 / 知识库只读挂载、贴链接抓字幕 + 7 角度对标拆解、2,656 款紧凑视觉素材库（含 124 款做视频样片悬停预览）、三路审稿 | 选题卡片、口播定稿、标准工程目录 |
-| **双模式剪辑** | 一键粗剪（`mlx-whisper` / `faster-whisper` 转写 → 删口误/压停顿/挑 Hook → `-16 LUFS` 渲染 + 英文 `.srt`）、高级动效（轻/中/重档位 + Spec Table） | `faststart` 成片 `.mp4` + 英文 `.srt` + `worktable.json` |
-| **打包与 12 平台发布** | 6 动机备选标题、1 秒本地抽帧 3 比例封面、分平台 `ZH/EN/双语` 与 `视频/图文/纯文字` 策略、纯英文杂志图文卡、专用 Chrome 严格回读填表 | 3 比例封面、英文图文卡、`publish.json`、平台草稿 + 提交前截图 |
-| **全网真实复盘** | 抖音（含 2s 留存 / 5s 完播 / 均看 / 封面点击 / 单条涨粉）、小红书、B 站、视频号、YouTube、X、公众号、LinkedIn 等真实采数；手动合并/拆分期次；可视化高管周报；`中 / EN` 双语界面 | 同龄复盘表、留存散点图、可复制高管周报 |
+| **双模式剪辑 + Editroom 桥接** | 一键粗剪（`mlx-whisper` / `faster-whisper` 转写 → 删口误/压停顿/挑 Hook → `-16 LUFS` 渲染 + 英文 `.srt`）、**最后阶段可选直连 Editroom MCP（`:47920`）装配多轨时间轴供 GUI 微调并回流成片** | `faststart` 成片 `.mp4` + 帧对齐 `editSpec` + `worktable.json` |
+| **官方 CLI 优先 + 12 平台并发发布** | **统一 `PlatformCLIAdapter` 插件层（官方 CLI 优先，未授权自动回退 Chrome CDP）——首批接入抖音官方 `douyin-open-cli`（视频 + 自定义封面 + 标题官方上传，强制确认后才提交）**；其余平台支持并发上传 + 单一串行 UI 队列 + 流式等封面 + 断点续传 + DOM 防误触与用户接管急停 | 3 比例封面、英文图文卡、`publish.json`、断点快照、官方投稿回执或提交前截图 |
+| **全网真实复盘** | 抖音（官方 CLI / CDP 含 2s 留存 / 5s 完播 / 均看 / 封面点击 / 单条涨粉）、小红书、B 站、视频号、YouTube、X、公众号、LinkedIn 等真实采数；手动合并/拆分期次；可视化高管周报；`中 / EN` 双语界面 | 同龄复盘表、留存散点图、可复制高管周报 |
 
 ---
 
@@ -222,8 +222,13 @@ park-studio cookies import ~/Downloads/park-cookies.json
 | `POST` | `/api/workflow/start` | 登记用户自己写好的选题与稿子，建立唯一在制 Item |
 | `POST` | `/api/workflow/ingest-video` | 接管录好的原片 → 转写 + 判口播/A-B roll + 前 3 秒 Hook 建议 + 6 动机标题 |
 | `POST` | `/api/workflow/decide` | 录入人类拍板（标题、Hook、`light/medium/heavy` 动效档位、封面想法） |
-| `POST` | `/api/workflow/produce` | 按拍板生成 3 比例封面 + 全平台中英文案/图文卡并推送面板预览 |
-| `POST` | `/api/workflow/prepare-publish` | 启动专用 Chrome 自动填好各启用平台表单，停在发布前等 Approve |
+| `POST` | `/api/workflow/produce` | 按拍板出片（Editroom 在线且中/重动效时交棒多轨时间轴，否则直出封面与全平台文案） |
+| `POST` | `/api/workflow/sync-editroom-export` | 回流 Editroom GUI 微调导出的成片路径，自动续跑封面与文案打包 |
+| `POST` | `/api/workflow/prepare-publish` | 统一触发官方 CLI 预检 / 专用 Chrome 并行填表（带断点续传、流式等封面与防误触保护） |
+| `GET/POST` | `/api/cli-adapters` · `/api/cli-adapters/{pid}/login-begin` | 查看各平台官方 CLI 适配器状态（首批：抖音 `douyin-open-cli`）与扫码登录 |
+| `POST` | `/api/publish/{id}/commit-cli` | 经人类明确确认（`confirmed=true`）后，通过平台官方 CLI 上传视频/封面并正式投稿 |
+| `GET/POST` | `/api/inbox` · `/api/proactive/scan` | 读取首页主动收件箱、处理提醒，或手动触发原片目录与 24h/72h 爆款/KPI 巡检 |
+| `GET/POST` | `/api/editroom/status` · `/api/editroom/install-mcp` | 探测本机 Editroom 在线状态或一键写入 Editroom MCP 配置 |
 | `GET` | `/api/pipeline` | 获取进行中流水线 + 统一回收站/已归档列表 |
 | `POST` | `/api/lifecycle/archive` | 归档已发作品进复盘，或移出放弃项进回收站 |
 | `POST` | `/api/lifecycle/purge` | 彻底清空回收站单条或全部（Clean Slate，绝不影响复盘真实作品数据） |
@@ -239,34 +244,37 @@ park-studio/
 ├── src/park_studio/
 │   ├── app.py            # FastAPI 主路由（SSE / SOP / MCP / 剪辑 / 发布 / 复盘）
 │   ├── workflow.py       # 统一 SOP 状态机与 3 套声明式流程模板
-│   ├── mcp_server.py     # 标准 MCP Server（JSON-RPC 2.0 over stdio · 10 Tools + 一键安装）
+│   ├── mcp_server.py     # 标准 MCP Server（JSON-RPC 2.0 over stdio · 15 Tools + 一键安装）
 │   ├── events.py         # 线程安全 SSE Live Canvas 事件总线
+│   ├── editroom.py       # Editroom MCP 最后阶段桥接、在线探测与帧对齐 editSpec 编译
+│   ├── platform_cli.py   # 统一官方平台 CLI 适配器层（CLI 优先 → CDP 自动回退，首批抖音）
+│   ├── proactive.py      # Milestone 2 主动引擎（原片目录监听、24h/72h 爆款信号、收件箱、静默时段）
 │   ├── daemon.py         # macOS launchd 开机后台常驻守护（继承 PATH 与环境变量）
 │   ├── ai.py             # 多后端 AI 引擎（Gemini API 自动重试 / agy / Claude / Codex / API）
 │   ├── cutter.py         # 双模式本地剪辑引擎 + 后台任务队列 + 自动落盘
 │   ├── covers.py         # 3 比例本地封面工坊 + 英文杂志图文卡生成
 │   ├── videocut.py       # 停顿/重来/语气词分析与 ffmpeg 滤镜图 + ASS 字幕
 │   ├── cdp.py            # 100% MIT 自研 Chrome DevTools Protocol 客户端 + Cookie 导出/导入
-│   ├── publisher.py      # 12 平台按需半自动填表器 + 6 动机标题 + 中英本地化
-│   ├── metrics.py        # 真实作品触达/留存采集、跨平台归并、每周 KPI 与 30 天触达计算
+│   ├── publisher.py      # 官方 CLI + 12 平台并发 CDP 发布引擎（断点续传、流式等封面、安全守卫）
+│   ├── metrics.py        # 官方 CLI 优先 / CDP 回退的作品触达、留存采集与每周 KPI 计算
 │   ├── benchmarks.py     # 对标爆款库、贴链接抓字幕与 3 层 7 角度拆解
 │   ├── materials.py      # 2,656 款紧凑视觉素材库（含视频样片悬停预览）
 │   ├── vault.py          # Obsidian 只读扫描与知识库检索
-│   └── static/           # 原生零构建前端（Apple Liquid Glass 悬浮双栏 + SSE 实时联动）
+│   └── static/           # 原生零构建前端（Apple Liquid Glass 悬浮双栏 + SSE + 主动收件箱）
 ├── desktop/macos/        # 原生 Swift WKWebView 桌面壳源码
 ├── scripts/              # 安装脚本、DMG 打包脚本与 README 截图复现脚本
-└── tests/                # 42 项端到端自动化测试
+└── tests/                # 55 项端到端自动化测试
 ```
 
 ---
 
 ## 验证与测试
 
-仓库自带 **[42 项端到端测试](tests/)**（覆盖 MCP JSON-RPC 2.0 协议与安全安装、完整 SOP 状态机与 SSE 广播、每周 KPI 与 30 天触达计算、回收站清空与重启不复活保护、小红书时间解析、AI 重试、2,656 素材库预览解析、12 平台按需引导、3 比例封面、跨平台归并及真实 `ffmpeg` 合成渲染）：
+仓库自带 **[55 项端到端测试](tests/)**（覆盖 15 个 MCP 工具协议、SOP 状态机与 SSE 广播、Editroom 最后阶段交棒与帧对齐 `editSpec`、并发发布器/断点续传/流式等封面/防误触与用户接管守卫、Milestone 2 原片监听/24h-72h 爆款信号/静默护栏、官方平台 CLI 优先与 Chrome CDP 回退、以及真实 `ffmpeg` 合成渲染）：
 
 ```bash
 PYTHONPATH=src python3 -m pytest -v
-# ==================== 42 passed ====================
+# ==================== 55 passed ====================
 ```
 
 ---
@@ -311,10 +319,15 @@ capability:
     - studio_ingest_video
     - studio_apply_decisions
     - studio_produce_package
+    - studio_sync_editroom_export
     - studio_prepare_publish
+    - studio_commit_cli_publish
     - studio_mark_published
     - studio_archive_item
     - studio_collect_metrics
+    - studio_get_inbox
+    - studio_scan_proactive
+    - studio_cli_adapters_status
 install_command: bash scripts/install.sh && park-studio mcp install antigravity
 start_command: PYTHONPATH=src python3 -m park_studio.server serve --host 127.0.0.1 --port 8792
 health_check: GET /api/health
