@@ -1443,7 +1443,17 @@
           <span class="sub" style="font-size:12px">${ov.lastSyncAt ? `上次扫评 ${PS.fmtRelTime(ov.lastSyncAt)}` : '尚未扫描评论'}</span>
         </div>
         ${!works.length ? `<div class="sub" style="padding:12px 0">还没有抖音作品记录。点击右上角「扫描抖音评论」即可自动拉取你的抖音作品与评论数据。</div>` : `
-          <div class="tbl-wrap"><table class="tbl">
+          <div class="tbl-wrap"><table class="tbl" style="table-layout:fixed;width:100%">
+            <colgroup>
+              <col style="width:34%">
+              <col style="width:9%">
+              <col style="width:9%">
+              <col style="width:8%">
+              <col style="width:9%">
+              <col style="width:8%">
+              <col style="width:8%">
+              <col style="width:15%">
+            </colgroup>
             <thead>
               <tr>
                 <th>作品</th>
@@ -1458,14 +1468,17 @@
             </thead>
             <tbody>
               ${works.map(w => `<tr>
-                <td style="max-width:300px"><b class="clip1" title="${PS.esc(w.title)}">${PS.esc(w.title)}</b><div class="sub" style="font-size:11px">${PS.esc(w.publishedAt || '–')}</div></td>
-                <td class="n mono">${w.views ? PS.kfmt(w.views) : '–'}</td>
-                <td class="n mono">${w.scannedComments}</td>
-                <td class="n mono" style="color:${w.highIntent ? 'var(--hot)' : 'inherit'};font-weight:${w.highIntent ? '700' : '400'}">${w.highIntent}</td>
-                <td class="n mono">${w.intentPer1k != null ? w.intentPer1k : '–'}</td>
-                <td class="n mono">${w.replied}</td>
-                <td class="n mono" style="color:${w.converted ? 'var(--good)' : 'inherit'}">${w.converted}</td>
-                <td><span class="pill ${w.verdictCls}">${PS.esc(w.verdictLabel)}</span></td>
+                <td style="overflow:hidden">
+                  <div style="display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:600" title="${PS.esc(w.title)}">${PS.esc(w.title)}</div>
+                  <div class="sub" style="font-size:11px">${PS.esc(w.publishedAt || '–')}</div>
+                </td>
+                <td class="n mono" style="white-space:nowrap">${w.views ? PS.kfmt(w.views) : '–'}</td>
+                <td class="n mono" style="white-space:nowrap">${w.scannedComments}</td>
+                <td class="n mono" style="white-space:nowrap;color:${w.highIntent ? 'var(--hot)' : 'inherit'};font-weight:${w.highIntent ? '700' : '400'}">${w.highIntent}</td>
+                <td class="n mono" style="white-space:nowrap">${w.intentPer1k != null ? w.intentPer1k : '–'}</td>
+                <td class="n mono" style="white-space:nowrap">${w.replied}</td>
+                <td class="n mono" style="white-space:nowrap;color:${w.converted ? 'var(--good)' : 'inherit'}">${w.converted}</td>
+                <td style="white-space:nowrap"><span class="pill ${w.verdictCls}">${PS.esc(w.verdictLabel)}</span></td>
               </tr>`).join('')}
             </tbody>
           </table></div>
