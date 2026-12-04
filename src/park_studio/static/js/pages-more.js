@@ -619,10 +619,12 @@
         }
         PS.modal({
           title: '扫码连接抖音官方 CLI',
-          body: `<div class="stack">
-            <p class="sub m0">请打开抖音 App 扫码授权（本地 Keychain 保管，绝不上传第三方服务器）。扫完后点下方「我已扫码，完成授权」。</p>
-            ${res.verificationUrl ? `<div class="card"><div class="sub">授权链接：</div><a href="${PS.esc(res.verificationUrl)}" target="_blank" rel="noopener" style="word-break:break-all">${PS.esc(res.verificationUrl)}</a></div>` : ''}
-            ${res.qrImagePath ? `<div class="sub mono" style="font-size:11.5px">本地二维码文件：${PS.esc(res.qrImagePath)}</div>` : ''}
+          body: `<div class="stack" style="align-items:center;text-align:center">
+            <p class="sub m0" style="text-align:left;line-height:1.6">请用手机抖音 App「扫一扫」扫描下方二维码完成授权（票据仅保存在本机钥匙串，绝不上传第三方服务器）。使用前请知悉<a href="https://lf3-cdn-tos.draftstatic.com/obj/ies-hotsoon-draft/microapp/86028a46-aa98-44d8-96eb-7b6add11cbe9.html" target="_blank" rel="noopener">抖音 CLI 使用说明</a>；手机端确认后，点下方「我已扫码，完成授权」。</p>
+            ${res.qrDataUrl
+              ? `<div style="padding:12px;background:#fff;border-radius:14px;border:1px solid var(--line);display:inline-flex;align-items:center;justify-content:center;margin:4px 0"><img src="${res.qrDataUrl}" alt="抖音官方 CLI 登录二维码" style="width:220px;height:220px;display:block"></div>`
+              : (res.verificationUrl ? `<div class="card" style="width:100%;text-align:left"><div class="sub">未能直接加载二维码图片，请用手机扫码打开：</div><code class="mono" style="font-size:11.5px;word-break:break-all">${PS.esc(res.verificationUrl)}</code></div>` : '<div class="sub">未返回二维码，请重试</div>')}
+            ${res.expiresAt ? `<div class="sub mono" style="font-size:11px">二维码有效期至：${PS.esc(res.expiresAt)}</div>` : ''}
           </div>`,
           foot: `<button class="btn" data-close>取消</button><button class="btn primary" id="btnDyCliDone">我已扫码，完成授权</button>`,
           onOpen(mb, close) {

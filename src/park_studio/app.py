@@ -1047,6 +1047,8 @@ def create_app(db_file: Path | None = None, *, start_proactive: bool | None = No
 
     @app.post("/api/cli-adapters/{pid}/login-begin")
     def api_cli_login_begin(pid: str) -> dict[str, Any]:
+        import base64
+
         ad = platform_cli.get_adapter(pid)
         if not ad:
             raise HTTPException(404, f"平台 {pid} 尚未接入官方 CLI 适配器")
@@ -1054,7 +1056,16 @@ def create_app(db_file: Path | None = None, *, start_proactive: bool | None = No
             res = ad.login_begin()
         except Exception as exc:
             raise HTTPException(502, str(exc)) from exc
-        db.log_event(conn, "认证", pid, "官方 CLI 发起扫码登录", res.get("qrImagePath") or ("已复用登录态" if res.get("alreadyLoggedIn") else ""))
+        qr_path_raw = str(res.get("qrImagePath") or "").strip()
+        if qr_path_raw:
+            qp = Path(qr_path_raw).expanduser()
+            if qp.is_file() and qp.stat().st_size <= 2 * 1024 * 1024:
+                try:
+                    b64 = base64.b64encode(qp.read_bytes()).decode("ascii")
+                    res = {**res, "qrDataUrl": f"data:image/png;base64,{b64}"}
+                except OSError:
+                    pass
+        db.log_event(conn, "认证", pid, "官方 CLI 发起扫码登录", qr_path_raw or ("已复用登录态" if res.get("alreadyLoggedIn") else ""))
         return res
 
     @app.post("/api/cli-adapters/{pid}/login-complete")
