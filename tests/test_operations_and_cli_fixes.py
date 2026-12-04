@@ -181,3 +181,68 @@ def test_operations_end_to_end_closed_loop_api(tmp_path: Path, monkeypatch) -> N
     assert r_grp.status_code == 400
     r_av_no = client.post("/api/ops/avatar/scene", json={"scene": "format", "enable": True, "confirmed": False})
     assert r_av_no.status_code == 400
+
+
+def test_comment_intelligence_reclassify_and_batch_reply(tmp_path: Path, monkeypatch) -> None:
+    """验证升级版分类器捞回遗漏线索、需求聚类统计摘要、批量回复确认门禁与去重跳过。"""
+    assert operations.classify_comment("已三连，ai日报")["intent"] == "high_intent"
+    assert operations.classify_comment("是否可以指导一下我啊")["tag"] == "问价格/咨询"
+    assert operations.classify_comment("每月400买了两台电脑弄本地部署但没有赚钱")["intent"] == "question"
+
+    monkeypatch.setenv("PARK_STUDIO_DATA", str(tmp_path / "data"))
+    config.save_config({"obsidianPath": str(tmp_path / "empty")})
+    db_file = tmp_path / "data" / "studio.db"
+    client = TestClient(app_mod.create_app(db_file, start_proactive=False))
+
+    conn = db.connect(db_file)
+    ts = db.now_iso()
+    for cid, author, txt in [
+        ("c10", "小王", "AI日报和开源地址，已一键三连"),
+        ("c11", "小李", "每月400买了两台电脑但到现在还没有赚钱"),
+        ("c12", "小张", "哥你头像怎么没了"),
+        ("c13", "小赵", "怎么没有头像了"),
+    ]:
+        conn.execute(
+            """INSERT INTO comment_leads(platform, work_id, comment_id, work_title, author_name, text, digg_count, reply_count, comment_ts, intent, intent_tag, intent_score, status, draft_reply, template_key, collected_at, updated_at)
+               VALUES ('douyin','999',?,?,?,'',0,0,1796300000,'general','泛互动',20,'pending','','dm_guide',?,?)""",
+            (cid, "测试作品", author, ts, ts),
+        )
+        conn.execute("UPDATE comment_leads SET text=? WHERE comment_id=?", (txt, cid))
+    conn.commit()
+    conn.close()
+
+    # 1. 重跑分类捞出之前归在 general 的真实线索
+    r_rec = client.post("/api/ops/comments/reclassify")
+    assert r_rec.status_code == 200
+    rec = r_rec.json()
+    assert rec["newlySurfaced"] >= 3
+    intel = rec["overview"]["intelligence"]
+    cluster_ids = {c["id"] for c in intel["clusters"]}
+    assert "daily_open" in cluster_ids
+    assert "monetize_pain" in cluster_ids
+    assert "account_alert" in cluster_ids
+    assert len(intel["insights"]) >= 2
+
+    # 2. 批量回复未确认必须拦截
+    r_no = client.post("/api/ops/comments/batch-reply", json={"items": [{"workId": "999", "commentId": "c10", "text": "私信发清单"}], "confirmed": False})
+    assert r_no.status_code == 400
+
+    # 3. 批量回复确认后跳过违规词、发送合规条目
+    ad = platform_cli.get_adapter("douyin")
+    assert ad is not None
+    sent_log: list[str] = []
+    monkeypatch.setattr(ad, "reply_comment", lambda vid, cid, text, confirmed=False: (sent_log.append(cid) or {"ok": True, "videoId": vid, "commentId": cid, "text": text}))
+
+    r_ok = client.post("/api/ops/comments/batch-reply", json={
+        "confirmed": True,
+        "delaySec": 0.0,
+        "items": [
+            {"workId": "999", "commentId": "c10", "text": "感谢三连，点我头像私信发「清单」马上发你。", "templateKey": "dm_guide"},
+            {"workId": "999", "commentId": "c11", "text": "加我微信发你", "templateKey": "dm_guide"},
+        ],
+    })
+    assert r_ok.status_code == 200
+    b = r_ok.json()
+    assert b["sent"] == 1
+    assert b["skipped"] == 1
+    assert sent_log == ["c10"]

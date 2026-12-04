@@ -1349,6 +1349,7 @@
 
   // ==================== 7. 运营 · 评论商机雷达与转化漏斗（#ops） ====================
   let opsFilter = 'high_intent';
+  let opsCluster = '';
   const UNSAFE_RE = [
     { re: /(微信|微信号|v信|vx|加v|加微|wechat|绿泡泡)/i, msg: '含微信/站外联系方式词，易触发评论区限流' },
     { re: /(https?:\/\/|www\.|\.com\b|\.cn\b|\.io\b)/i, msg: '含外部网址链接，抖音评论区禁止直接贴外链' },
@@ -1361,9 +1362,18 @@
     return { safe: !warns.length, warns };
   }
 
+  function pickDraftForLead(lead, tpl) {
+    if (!tpl) return lead.draftReply || '';
+    if (lead.intentTag === '问价格/咨询' || lead.intentTag === '求合作/对接') return tpl.text_consult || tpl.text_default;
+    if (lead.intentTag === '求清单/教程') return tpl.text_list || tpl.text_default;
+    if (lead.intentTag === '痛点提问') return tpl.text_pain || tpl.text_default;
+    return tpl.text_default || '';
+  }
+
   PS.pages.ops = function () {
-    const ov = PS.S.opsOverview || { funnel: {}, workEfficiency: [], templateStats: [], leads: [], templates: [], lastSyncAt: '' };
+    const ov = PS.S.opsOverview || { funnel: {}, intelligence: {}, workEfficiency: [], templateStats: [], leads: [], templates: [], lastSyncAt: '' };
     const f = ov.funnel || {};
+    const intel = ov.intelligence || { total: 0, clusters: [], categoryBreakdown: [], insights: [] };
     const works = ov.workEfficiency || [];
     const leads = ov.leads || [];
     const tplStats = ov.templateStats || [];
@@ -1371,12 +1381,16 @@
     const dyReady = !!PS.S.cliAdapters?.douyin?.ready;
 
     const filteredLeads = leads.filter(l => {
+      if (opsCluster) {
+        if (!Array.isArray(l.clusterIds) || !l.clusterIds.includes(opsCluster)) return false;
+      }
       if (opsFilter === 'high_intent') return l.intent === 'high_intent' && l.status !== 'ignored';
       if (opsFilter === 'question') return l.intent === 'question' && l.status !== 'ignored';
       if (opsFilter === 'pending') return l.status === 'pending';
       if (opsFilter === 'done') return l.status === 'replied' || l.status === 'converted';
       return true;
     });
+    const pendingInView = filteredLeads.filter(l => !l.repliedText && l.status === 'pending');
 
     const intentBadge = l => {
       if (l.intent === 'high_intent') return `<span class="pill hot">${PS.esc(l.intentTag || '高意向')}</span>`;
@@ -1487,52 +1501,96 @@
         `}
       </section>
 
+      ${(intel.clusters?.length || intel.insights?.length) ? `
+      <section class="card stack" aria-label="评论情报摘要">
+        <div class="card-h" style="flex-wrap:wrap;gap:8px">
+          <div>
+            <h3>评论情报摘要（Statistical Summary）</h3>
+            <span class="sub">从 ${intel.total || leads.length} 条真实评论里抽象高频需求与建议打法 · 点击关键词芯片直接筛选</span>
+          </div>
+          <div class="row" style="gap:6px">
+            ${opsCluster ? `<button class="btn ghost s" id="btnClearCluster">清除聚类筛选 ×</button>` : ''}
+            <button class="btn ghost s" id="btnReclassify" title="用最新分类规则与话术重新归类已扫评论">重跑分类</button>
+          </div>
+        </div>
+        ${intel.categoryBreakdown?.length ? `
+          <div class="row" style="gap:8px;flex-wrap:wrap">
+            ${intel.categoryBreakdown.map(c => `<div style="padding:7px 11px;border-radius:9px;background:var(--sunk);font-size:12px;display:flex;align-items:center;gap:6px">
+              <b>${PS.esc(c.tag)}</b>
+              <span class="mono" style="font-weight:700">${c.count}</span>
+              <span class="sub">(${c.sharePct}%)</span>
+              <span class="pill" style="font-size:10.5px;padding:0 5px" title="${PS.esc(c.strategy)}">推「${PS.esc(c.recommendedShort)}」</span>
+            </div>`).join('')}
+          </div>
+        ` : ''}
+        ${intel.clusters?.length ? `
+          <div class="row" style="gap:6px;flex-wrap:wrap">
+            ${intel.clusters.map(cl => {
+              const activeCls = opsCluster === cl.id ? 'primary' : '';
+              return `<button type="button" class="btn s ${activeCls}" data-cluster="${PS.esc(cl.id)}" title="${PS.esc(cl.strategy)}" style="height:28px;font-size:12px">
+                ${PS.esc(cl.label)} <span class="mono" style="opacity:.8">${cl.count}</span>
+                <span style="opacity:.65;font-size:11px">· ${PS.esc(cl.recommendedShort)}</span>
+              </button>`;
+            }).join('')}
+          </div>
+        ` : ''}
+        ${intel.insights?.length ? `
+          <div class="stack tight" style="padding:8px 12px;border-radius:10px;background:var(--sunk);font-size:12.5px;line-height:1.6">
+            ${intel.insights.map(line => `<div>• ${PS.esc(line)}</div>`).join('')}
+          </div>
+        ` : ''}
+      </section>
+      ` : ''}
+
       <section class="card stack">
         <div class="card-h" style="flex-wrap:wrap;gap:10px">
           <div>
-            <h3>评论商机雷达（人工确认合规回复 · 零封号红线）</h3>
-            <span class="sub">仅在公域回复合规站内钩子（严禁贴微信号/外链），把潜客自然引导至你的抖音 AI 分身私信承接</span>
+            <h3>评论商机雷达${opsCluster ? ` · 已筛「${PS.esc((intel.clusters || []).find(c => c.id === opsCluster)?.label || opsCluster)}」` : ''}</h3>
+            <span class="sub">输入框内点 <b>钩</b>（私信钩子）/ <b>干</b>（干货直答）/ <b>问</b>（痛点追问）一键切换 · 严禁站外引流词</span>
           </div>
-          <div class="seg">
-            <button class="${opsFilter === 'high_intent' ? 'on' : ''}" data-of="high_intent">高意向 (${f.highIntent || 0})</button>
-            <button class="${opsFilter === 'question' ? 'on' : ''}" data-of="question">痛点提问 (${f.questions || 0})</button>
-            <button class="${opsFilter === 'pending' ? 'on' : ''}" data-of="pending">待承接 (${f.highIntentPending || 0})</button>
-            <button class="${opsFilter === 'done' ? 'on' : ''}" data-of="done">已回复/转化</button>
-            <button class="${opsFilter === 'all' ? 'on' : ''}" data-of="all">全部 (${leads.length})</button>
+          <div class="row" style="gap:8px;flex-wrap:wrap">
+            <div class="seg">
+              <button class="${opsFilter === 'high_intent' ? 'on' : ''}" data-of="high_intent">高意向 (${f.highIntent || 0})</button>
+              <button class="${opsFilter === 'question' ? 'on' : ''}" data-of="question">痛点 (${f.questions || 0})</button>
+              <button class="${opsFilter === 'pending' ? 'on' : ''}" data-of="pending">待承接 (${f.highIntentPending || 0})</button>
+              <button class="${opsFilter === 'done' ? 'on' : ''}" data-of="done">已回复</button>
+              <button class="${opsFilter === 'all' ? 'on' : ''}" data-of="all">全部 (${leads.length})</button>
+            </div>
+            ${pendingInView.length ? `<button class="btn primary s" id="btnBatchReply" ${!dyReady ? 'disabled' : ''}>⚡ 一键自动回复 (${Math.min(pendingInView.length, 40)})</button>` : ''}
           </div>
         </div>
 
-        ${!filteredLeads.length ? `<div class="sub" style="padding:14px 0">当前筛选下暂无评论记录。点击右上角「扫描抖音评论」立即抓取你近期作品的真实评论。</div>` : `
-          <div class="stack">
+        ${!filteredLeads.length ? `<div class="sub" style="padding:14px 0">当前筛选下暂无评论记录。${opsCluster ? '点击上方「清除聚类筛选」查看全部，或' : ''}点击右上角「扫描抖音评论」抓取最新评论。</div>` : `
+          <div class="stack tight">
             ${filteredLeads.slice(0, 40).map((l, idx) => {
               const cidKey = `${l.workId}::${l.commentId}`;
               const safeInfo = l.compliance || checkDraftSafe(l.draftReply);
-              return `<div class="card stack tight" style="background:var(--surface-2,var(--surface));border:1px solid var(--line-soft)" data-lead-card="${PS.esc(cidKey)}">
-                <div class="row" style="gap:8px;flex-wrap:wrap">
-                  <b>@${PS.esc(l.authorName)}</b>
+              const curKey = l.templateKey || 'dm_guide';
+              return `<div style="padding:12px 0;border-bottom:1px solid var(--line-soft);display:flex;flex-direction:column;gap:8px" data-lead-card="${PS.esc(cidKey)}">
+                <div class="row" style="gap:8px;flex-wrap:wrap;align-items:center">
+                  <b style="font-size:13px">@${PS.esc(l.authorName)}</b>
                   ${intentBadge(l)}
-                  ${statusBadge(l)}
-                  <span class="sub" style="font-size:12px">来自《${PS.esc((l.workTitle || '').slice(0, 24))}》 · ${l.diggCount} 赞</span>
+                  <span class="sub" style="font-size:11.5px">《${PS.esc((l.workTitle || '').slice(0, 22))}》${l.diggCount ? ` · ${l.diggCount}赞` : ''}</span>
                   <span class="grow"></span>
-                  ${l.clientId ? `<a class="btn s" href="#clients">查看客户 ›</a>` : `<button class="btn s" data-to-client="${idx}">+ 转入咨询客户</button>`}
-                  ${l.topicId ? `<a class="btn s" href="#pool">已在选题池 ›</a>` : `<button class="btn s" data-to-topic="${idx}">→ 转下期选题</button>`}
-                  ${l.status === 'pending' ? `<button class="btn ghost s" data-ignore-lead="${idx}">忽略</button>` : ''}
+                  ${l.repliedText ? '<span class="pill good" style="font-size:11px">✓ 已回复</span>' : (l.status === 'pending' ? `<button class="btn ghost s" data-ignore-lead="${idx}" style="height:24px;padding:0 8px;font-size:11.5px;opacity:.7">忽略</button>` : statusBadge(l))}
                 </div>
-                <div style="font-size:14px;line-height:1.55;padding:6px 10px;border-radius:8px;background:var(--surface);border:1px solid var(--line-soft)">${PS.esc(l.text)}</div>
-                ${l.repliedText ? `<div class="sub" style="font-size:12px;color:var(--good)">✓ 已发送回复（${PS.esc(l.templateKey)}）：${PS.esc(l.repliedText)}</div>` : `
-                  <div class="row" style="gap:8px;flex-wrap:wrap;align-items:center">
-                    <span class="sub" style="font-size:12px">合规回评模板：</span>
-                    <select data-lead-tpl="${idx}" style="max-width:240px;padding:4px 8px;font-size:12px">
-                      ${templates.map(t => `<option value="${PS.esc(t.key)}" ${l.templateKey === t.key ? 'selected' : ''}>${PS.esc(t.label)}</option>`).join('')}
-                      <option value="custom" ${l.templateKey === 'custom' ? 'selected' : ''}>自定义回复</option>
-                    </select>
-                    <span class="sub" data-lead-safe="${idx}" style="font-size:11.5px;color:${safeInfo.safe ? 'var(--good)' : 'var(--warn)'}">
-                      ${safeInfo.safe ? '✓ 合规检查通过（无站外引流词）' : `⚠ ${PS.esc((safeInfo.warnings || []).join('；'))}`}
-                    </span>
-                  </div>
-                  <div class="row" style="gap:8px;align-items:flex-end">
-                    <textarea rows="2" class="grow" data-lead-draft="${idx}" style="font-size:13px">${PS.esc(l.draftReply)}</textarea>
-                    <button class="btn primary s" data-send-reply="${idx}" ${!dyReady ? 'disabled' : ''}>确认发送回复</button>
+                <div style="font-size:14px;line-height:1.55;color:var(--ink)">${PS.esc(l.text)}</div>
+                ${l.repliedText ? `<div class="sub" style="font-size:12.5px;color:var(--good)">↳ 我的回复：${PS.esc(l.repliedText)}</div>` : `
+                  <div class="row" style="gap:8px;align-items:stretch">
+                    <div class="grow" style="position:relative;border:1px solid var(--line);border-radius:10px;background:var(--surface);padding:6px 10px 8px">
+                      <div class="row" style="gap:4px;margin-bottom:4px;align-items:center">
+                        ${templates.map(t => {
+                          const on = curKey === t.key;
+                          const ch = t.short || t.label.slice(0, 1);
+                          return `<button type="button" data-lead-chip="${idx}" data-tpl-key="${PS.esc(t.key)}" title="${PS.esc(t.label + '：' + (t.desc || ''))}" style="height:20px;min-width:22px;padding:0 6px;border-radius:5px;border:1px solid ${on ? 'var(--accent)' : 'var(--line-soft)'};background:${on ? 'var(--accent)' : 'transparent'};color:${on ? '#fff' : 'var(--sub)'};font-size:11px;font-weight:700;cursor:pointer;line-height:1">${PS.esc(ch)}</button>`;
+                        }).join('')}
+                        <span class="sub" data-lead-safe="${idx}" style="font-size:11px;margin-left:6px;color:var(--warn)" ${safeInfo.safe ? 'hidden' : ''}>
+                          ${safeInfo.safe ? '' : `⚠ ${PS.esc((safeInfo.warnings || []).join('；'))}`}
+                        </span>
+                      </div>
+                      <textarea rows="2" data-lead-draft="${idx}" data-active-tpl="${PS.esc(curKey)}" style="width:100%;border:0;outline:0;background:transparent;padding:0;resize:vertical;font-size:13px;line-height:1.5;color:var(--ink)">${PS.esc(l.draftReply)}</textarea>
+                    </div>
+                    <button class="btn primary s" data-send-reply="${idx}" ${!dyReady ? 'disabled' : ''} style="align-self:flex-end;height:36px;padding:0 14px">发送</button>
                   </div>
                 `}
               </div>`;
@@ -1566,6 +1624,27 @@
     `, 'wide');
 
     main.querySelectorAll('[data-of]').forEach(b => b.onclick = () => { opsFilter = b.dataset.of; PS.pages.ops(); });
+    main.querySelectorAll('[data-cluster]').forEach(b => b.onclick = () => {
+      const cid = b.dataset.cluster;
+      opsCluster = (opsCluster === cid) ? '' : cid;
+      if (opsCluster) opsFilter = 'all';
+      PS.pages.ops();
+    });
+    main.querySelector('#btnClearCluster')?.addEventListener('click', () => { opsCluster = ''; PS.pages.ops(); });
+    main.querySelector('#btnReclassify')?.addEventListener('click', async e => {
+      const btn = e.currentTarget;
+      btn.disabled = true; btn.textContent = '归类中…';
+      try {
+        const res = await PS.api('POST', '/api/ops/comments/reclassify', {});
+        if (res.overview) PS.S.opsOverview = res.overview;
+        PS.save();
+        PS.toast(`已重新归类 ${res.reclassified || 0} 条评论（新捞出 ${res.newlySurfaced || 0} 条意向/痛点） ✓`, 'good');
+        PS.pages.ops();
+      } catch (err) {
+        btn.disabled = false; btn.textContent = '重跑分类';
+        PS.toast(err.message || '重新归类失败', 'warn');
+      }
+    });
 
     main.querySelector('#btnSyncComments')?.addEventListener('click', async () => {
       const btn = main.querySelector('#btnSyncComments');
@@ -1586,18 +1665,23 @@
       }
     });
 
-    main.querySelectorAll('[data-lead-tpl]').forEach(sel => sel.onchange = () => {
-      const idx = +sel.dataset.leadTpl;
+    // 内嵌单字切换（钩 / 干 / 问）
+    main.querySelectorAll('[data-lead-chip]').forEach(btn => btn.onclick = () => {
+      const idx = +btn.dataset.leadChip;
+      const key = btn.dataset.tplKey;
       const lead = filteredLeads[idx];
-      const tpl = templates.find(t => t.key === sel.value);
+      const tpl = templates.find(t => t.key === key);
       const ta = main.querySelector(`[data-lead-draft="${idx}"]`);
-      if (tpl && ta) {
-        const txt = (lead.intentTag === '问价格/咨询' || lead.intentTag === '求合作/对接')
-          ? tpl.text_consult
-          : (lead.intentTag === '求清单/教程' ? tpl.text_list : tpl.text_default);
-        ta.value = txt;
-        ta.dispatchEvent(new Event('input'));
-      }
+      if (!tpl || !ta) return;
+      ta.value = pickDraftForLead(lead, tpl);
+      ta.dataset.activeTpl = key;
+      main.querySelectorAll(`[data-lead-chip="${idx}"]`).forEach(c => {
+        const on = c.dataset.tplKey === key;
+        c.style.borderColor = on ? 'var(--accent)' : 'var(--line-soft)';
+        c.style.background = on ? 'var(--accent)' : 'transparent';
+        c.style.color = on ? '#fff' : 'var(--sub)';
+      });
+      ta.dispatchEvent(new Event('input'));
     });
 
     main.querySelectorAll('[data-lead-draft]').forEach(ta => ta.oninput = () => {
@@ -1605,27 +1689,25 @@
       const tip = main.querySelector(`[data-lead-safe="${idx}"]`);
       if (!tip) return;
       const chk = checkDraftSafe(ta.value);
-      tip.textContent = chk.safe ? '✓ 合规检查通过（无站外引流词）' : `⚠ ${chk.warns.join('；')}`;
-      tip.style.color = chk.safe ? 'var(--good)' : 'var(--warn)';
+      tip.hidden = chk.safe;
+      tip.textContent = chk.safe ? '' : `⚠ ${chk.warns.join('；')}`;
     });
 
     main.querySelectorAll('[data-send-reply]').forEach(b => b.onclick = async () => {
       const idx = +b.dataset.sendReply;
       const lead = filteredLeads[idx];
       const ta = main.querySelector(`[data-lead-draft="${idx}"]`);
-      const sel = main.querySelector(`[data-lead-tpl="${idx}"]`);
       const text = (ta?.value || '').trim();
       const chk = checkDraftSafe(text);
       if (!text) return PS.toast('回复内容不能为空', 'warn');
       if (!chk.safe) return PS.toast(`合规拦截：${chk.warns.join('；')}`, 'warn');
-      if (!confirm(`确认通过抖音官方 CLI 回复 @${lead.authorName} 的评论？\n\n目标评论：${lead.text}\n发送正文：${text}`)) return;
       b.disabled = true; b.textContent = '发送中…';
       try {
         const res = await PS.api('POST', '/api/ops/comments/reply', {
           workId: lead.workId,
           commentId: lead.commentId,
           text,
-          templateKey: sel?.value || 'custom',
+          templateKey: ta?.dataset?.activeTpl || 'custom',
           confirmed: true,
         });
         if (res.overview) PS.S.opsOverview = res.overview;
@@ -1633,32 +1715,65 @@
         PS.toast(`已合规回复 @${lead.authorName} ✓`, 'good');
         PS.pages.ops();
       } catch (err) {
-        b.disabled = false; b.textContent = '确认发送回复';
+        b.disabled = false; b.textContent = '发送';
         PS.toast(err.message || '发送回复失败', 'warn');
       }
     });
 
-    main.querySelectorAll('[data-to-client]').forEach(b => b.onclick = async () => {
-      const lead = filteredLeads[+b.dataset.toClient];
-      try {
-        const res = await PS.api('POST', '/api/ops/comments/to-client', { workId: lead.workId, commentId: lead.commentId });
-        if (res.overview) PS.S.opsOverview = res.overview;
-        if (res.client && !res.alreadyExists) PS.S.clients.unshift(res.client);
-        PS.save();
-        PS.toast(`已将 @${lead.authorName} 记入咨询客户 CRM（自动绑定来源作品） ✓`, 'good');
-        PS.pages.ops();
-      } catch (err) { PS.toast(err.message || '转入客户失败', 'warn'); }
-    });
-
-    main.querySelectorAll('[data-to-topic]').forEach(b => b.onclick = async () => {
-      const lead = filteredLeads[+b.dataset.toTopic];
-      try {
-        const res = await PS.api('POST', '/api/ops/comments/to-topic', { workId: lead.workId, commentId: lead.commentId });
-        if (res.overview) PS.S.opsOverview = res.overview;
-        await PS.syncFromBackend().catch(() => {});
-        PS.toast(`已将痛点提问转入选题池 ✓`, 'good');
-        PS.pages.ops();
-      } catch (err) { PS.toast(err.message || '转入选题池失败', 'warn'); }
+    // 一键批量自动回复（先弹确认预览，安全限速发送）
+    main.querySelector('#btnBatchReply')?.addEventListener('click', () => {
+      const batch = [];
+      filteredLeads.slice(0, 40).forEach((l, idx) => {
+        if (l.repliedText || l.status !== 'pending') return;
+        const ta = main.querySelector(`[data-lead-draft="${idx}"]`);
+        const txt = (ta?.value || l.draftReply || '').trim();
+        if (!txt || !checkDraftSafe(txt).safe) return;
+        batch.push({
+          workId: l.workId,
+          commentId: l.commentId,
+          authorName: l.authorName,
+          origText: l.text,
+          text: txt,
+          templateKey: ta?.dataset?.activeTpl || l.templateKey || 'dm_guide',
+        });
+      });
+      if (!batch.length) return PS.toast('当前列表没有待发送的合规草稿', 'warn');
+      PS.modal({
+        title: `确认批量回复 ${batch.length} 条评论`,
+        wide: true,
+        body: `<div class="stack">
+          <div class="sub" style="line-height:1.6">将通过抖音官方 CLI 串行限速发送以下 <b>${batch.length}</b> 条合规站内回复（已跳过已回复及含敏感词条目）。请抽检前几条确认无误：</div>
+          <div class="stack tight" style="max-height:280px;overflow:auto">
+            ${batch.slice(0, 8).map(it => `<div style="padding:8px 10px;border-radius:8px;background:var(--sunk);font-size:12.5px">
+              <div><b>@${PS.esc(it.authorName)}</b>：<span class="sub">${PS.esc(it.origText.slice(0, 60))}</span></div>
+              <div style="margin-top:3px;color:var(--ink)">↳ ${PS.esc(it.text)}</div>
+            </div>`).join('')}
+            ${batch.length > 8 ? `<div class="sub" style="text-align:center;font-size:12px">… 其余 ${batch.length - 8} 条将按相同合规策略发送</div>` : ''}
+          </div>
+        </div>`,
+        foot: `<button class="btn" data-close>取消</button><button class="btn primary" id="btnConfirmBatch">确认批量发送 (${batch.length} 条)</button>`,
+        onOpen(mb, close) {
+          mb.querySelector('#btnConfirmBatch').onclick = async e => {
+            const btn = e.currentTarget;
+            btn.disabled = true; btn.textContent = `正在限速发送 (${batch.length} 条)…`;
+            try {
+              const res = await PS.api('POST', '/api/ops/comments/batch-reply', {
+                items: batch.map(it => ({ workId: it.workId, commentId: it.commentId, text: it.text, templateKey: it.templateKey })),
+                confirmed: true,
+                delaySec: 0.5,
+              });
+              if (res.overview) PS.S.opsOverview = res.overview;
+              PS.save();
+              close();
+              PS.toast(`批量回复完成：成功 ${res.sent} 条，跳过 ${res.skipped} 条${res.failed ? `，失败 ${res.failed} 条` : ''} ✓`, res.failed ? 'warn' : 'good');
+              PS.pages.ops();
+            } catch (err) {
+              btn.disabled = false; btn.textContent = `确认批量发送 (${batch.length} 条)`;
+              PS.toast(err.message || '批量发送失败', 'warn');
+            }
+          };
+        },
+      });
     });
 
     main.querySelectorAll('[data-ignore-lead]').forEach(b => b.onclick = async () => {
@@ -1738,11 +1853,11 @@
 
           <section class="sys-2col">
             <div class="card stack">
-              <div class="card-h">
+              <div class="card-h" style="flex-wrap:wrap;gap:8px">
                 <h3>官方托管 · 在线人设</h3>
-                <span class="pill">随时可改</span>
+                ${av.recommendedPersonaV2 ? `<button class="btn s" id="btnAvLoadV2" type="button">✨ 填入「3 阶转化承接版」人设</button>` : '<span class="pill">随时可改</span>'}
               </div>
-              <textarea id="avProfileIn" rows="5" placeholder="等待官方按历史视频生成人设，或直接输入你的分身介绍与回复口径…">${PS.esc(av.profile || '')}</textarea>
+              <textarea id="avProfileIn" rows="8" placeholder="等待官方按历史视频生成人设，或直接输入你的分身介绍与回复口径…">${PS.esc(av.profile || '')}</textarea>
               <div class="row">
                 <span class="sub" style="font-size:12px">仅作用于「官方托管」场景，修改后需通过抖音内容审核</span>
                 <span class="grow"></span>
@@ -1780,6 +1895,13 @@
         } catch (err) {
           b.disabled = false;
           PS.toast(err.message || '切换失败（若分身刚创建，请等待人设生成完成后再试）', 'warn');
+        }
+      });
+      main.querySelector('#btnAvLoadV2')?.addEventListener('click', () => {
+        const ta = main.querySelector('#avProfileIn');
+        if (ta && av.recommendedPersonaV2) {
+          ta.value = av.recommendedPersonaV2;
+          PS.toast('已填入「3 阶转化承接版」人设，核对微调后点「保存并提交审核」即可生效', 'good');
         }
       });
       main.querySelector('#btnAvSaveProfile')?.addEventListener('click', async () => {

@@ -1119,6 +1119,22 @@ def create_app(db_file: Path | None = None, *, start_proactive: bool | None = No
         except Exception as exc:
             raise HTTPException(502, str(exc)) from exc
 
+    @app.post("/api/ops/comments/batch-reply")
+    def api_ops_comments_batch_reply(req: dict[str, Any]) -> dict[str, Any]:
+        items = req.get("items") if isinstance(req.get("items"), list) else []
+        confirmed = bool(req.get("confirmed"))
+        delay_s = float(req.get("delaySec") if req.get("delaySec") is not None else 0.5)
+        try:
+            return operations.batch_reply_leads(conn, items=items, confirmed=confirmed, delay_s=max(0.0, min(3.0, delay_s)))
+        except ValueError as exc:
+            raise HTTPException(400, str(exc)) from exc
+        except Exception as exc:
+            raise HTTPException(502, str(exc)) from exc
+
+    @app.post("/api/ops/comments/reclassify")
+    def api_ops_comments_reclassify() -> dict[str, Any]:
+        return operations.reclassify_leads(conn, config.load_config())
+
     @app.post("/api/ops/comments/status")
     def api_ops_comments_status(req: dict[str, Any]) -> dict[str, Any]:
         work_id = str(req.get("workId") or "").strip()
@@ -1175,8 +1191,8 @@ def create_app(db_file: Path | None = None, *, start_proactive: bool | None = No
     def api_ops_avatar() -> dict[str, Any]:
         ad = platform_cli.get_adapter("douyin")
         if not ad:
-            return {"ok": False, "ready": False, "exists": False, "scenes": [], "hint": "未注册抖音适配器"}
-        return ad.avatar_status()
+            return {"ok": False, "ready": False, "exists": False, "scenes": [], "hint": "未注册抖音适配器", "recommendedPersonaV2": operations.RECOMMENDED_AVATAR_PERSONA_V2}
+        return {**ad.avatar_status(), "recommendedPersonaV2": operations.RECOMMENDED_AVATAR_PERSONA_V2}
 
     @app.post("/api/ops/avatar/scene")
     def api_ops_avatar_scene(req: dict[str, Any]) -> dict[str, Any]:
