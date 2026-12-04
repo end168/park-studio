@@ -13,7 +13,7 @@ from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
-from . import ai, benchmarks, cdp, config, covers, cutter, daemon, dailies, db, deps, editroom, events, materials, metrics, mcp_server, platform_cli, platforms, proactive, projects, publisher, studiopos, vault, workflow
+from . import ai, benchmarks, cdp, config, covers, cutter, daemon, dailies, db, deps, editroom, events, materials, metrics, mcp_server, operations, platform_cli, platforms, proactive, projects, publisher, studiopos, vault, workflow
 
 STATIC_DIR = Path(__file__).resolve().parent / "static"
 
@@ -549,6 +549,7 @@ def create_app(db_file: Path | None = None, *, start_proactive: bool | None = No
             "inbox": proactive.list_inbox(conn, include_done=False),
             "proactive": proactive.get_proactive_status(conn, cfg),
             "cliAdapters": platform_cli.list_adapters_status(cfg),
+            "opsOverview": operations.build_ops_overview(conn, cfg),
         }
 
     def _build_lifecycle(cfg: dict[str, Any] | None = None) -> list[dict[str, Any]]:
@@ -1068,6 +1069,136 @@ def create_app(db_file: Path | None = None, *, start_proactive: bool | None = No
         if res.get("loggedIn"):
             db.log_event(conn, "认证", pid, "官方 CLI 登录成功", res.get("openId") or "已授权")
         return {**res, "adapters": platform_cli.list_adapters_status(config.load_config())}
+
+    # ── 运营闭环 API（实时转化漏斗 / 评论商机雷达 / 合规回复 / AI 分身状态） ──
+
+    @app.get("/api/ops/overview")
+    def api_ops_overview() -> dict[str, Any]:
+        cfg = config.load_config()
+        return {"ok": True, **operations.build_ops_overview(conn, cfg)}
+
+    @app.post("/api/ops/comments/sync")
+    def api_ops_comments_sync(req: dict[str, Any] | None = None) -> dict[str, Any]:
+        body = req or {}
+        cfg = config.load_config()
+        limit_works = int(body.get("limitWorks") or 8)
+        page_size = int(body.get("pageSize") or 30)
+        return operations.sync_douyin_comments(conn, cfg, limit_works=limit_works, page_size=page_size)
+
+    @app.post("/api/ops/comments/reply")
+    def api_ops_comments_reply(req: dict[str, Any]) -> dict[str, Any]:
+        work_id = str(req.get("workId") or "").strip()
+        comment_id = str(req.get("commentId") or "").strip()
+        text = str(req.get("text") or "").strip()
+        template_key = str(req.get("templateKey") or "custom").strip()
+        confirmed = bool(req.get("confirmed"))
+        if not work_id or not comment_id:
+            raise HTTPException(400, "缺少 workId 或 commentId")
+        try:
+            return operations.reply_to_lead(
+                conn,
+                work_id=work_id,
+                comment_id=comment_id,
+                text=text,
+                template_key=template_key,
+                confirmed=confirmed,
+            )
+        except ValueError as exc:
+            raise HTTPException(400, str(exc)) from exc
+        except Exception as exc:
+            raise HTTPException(502, str(exc)) from exc
+
+    @app.post("/api/ops/comments/status")
+    def api_ops_comments_status(req: dict[str, Any]) -> dict[str, Any]:
+        work_id = str(req.get("workId") or "").strip()
+        comment_id = str(req.get("commentId") or "").strip()
+        status = str(req.get("status") or "").strip()
+        draft = req.get("draftReply")
+        tkey = req.get("templateKey")
+        if not work_id or not comment_id:
+            raise HTTPException(400, "缺少 workId 或 commentId")
+        now_iso = db.now_iso()
+        if status in ("pending", "replied", "ignored", "converted"):
+            conn.execute(
+                "UPDATE comment_leads SET status=?, updated_at=? WHERE platform='douyin' AND work_id=? AND comment_id=?",
+                (status, now_iso, work_id, comment_id),
+            )
+        if isinstance(draft, str):
+            conn.execute(
+                "UPDATE comment_leads SET draft_reply=?, template_key=?, updated_at=? WHERE platform='douyin' AND work_id=? AND comment_id=?",
+                (draft, str(tkey or "custom"), now_iso, work_id, comment_id),
+            )
+        conn.commit()
+        return {"ok": True, "overview": operations.build_ops_overview(conn)}
+
+    @app.post("/api/ops/comments/to-client")
+    def api_ops_comments_to_client(req: dict[str, Any]) -> dict[str, Any]:
+        work_id = str(req.get("workId") or "").strip()
+        comment_id = str(req.get("commentId") or "").strip()
+        if not work_id or not comment_id:
+            raise HTTPException(400, "缺少 workId 或 commentId")
+        try:
+            return operations.convert_lead_to_client(
+                conn,
+                work_id=work_id,
+                comment_id=comment_id,
+                niche=str(req.get("niche") or "抖音潜客"),
+                amount=int(req.get("amount") or 0),
+                next_step=str(req.get("nextStep") or "已引导私信，跟进需求与方案"),
+            )
+        except KeyError as exc:
+            raise HTTPException(404, str(exc)) from exc
+
+    @app.post("/api/ops/comments/to-topic")
+    def api_ops_comments_to_topic(req: dict[str, Any]) -> dict[str, Any]:
+        work_id = str(req.get("workId") or "").strip()
+        comment_id = str(req.get("commentId") or "").strip()
+        if not work_id or not comment_id:
+            raise HTTPException(400, "缺少 workId 或 commentId")
+        try:
+            return operations.convert_lead_to_topic(conn, work_id=work_id, comment_id=comment_id)
+        except KeyError as exc:
+            raise HTTPException(404, str(exc)) from exc
+
+    @app.get("/api/ops/avatar")
+    def api_ops_avatar() -> dict[str, Any]:
+        ad = platform_cli.get_adapter("douyin")
+        if not ad:
+            return {"ok": False, "ready": False, "exists": False, "scenes": [], "hint": "未注册抖音适配器"}
+        return ad.avatar_status()
+
+    @app.post("/api/ops/avatar/scene")
+    def api_ops_avatar_scene(req: dict[str, Any]) -> dict[str, Any]:
+        ad = platform_cli.get_adapter("douyin")
+        if not ad:
+            raise HTTPException(404, "未注册抖音适配器")
+        scene = str(req.get("scene") or "").strip()
+        enable = bool(req.get("enable"))
+        confirmed = bool(req.get("confirmed"))
+        try:
+            res = ad.avatar_toggle_scene(scene, enable, confirmed=confirmed)
+            if not res.get("ok"):
+                raise HTTPException(502, res.get("error") or "切换场景失败")
+            db.log_event(conn, "运营", "抖音 AI 分身", "开通场景" if enable else "关闭场景", scene)
+            return {"ok": True, "result": res, "avatar": ad.avatar_status()}
+        except ValueError as exc:
+            raise HTTPException(400, str(exc)) from exc
+
+    @app.post("/api/ops/avatar/profile")
+    def api_ops_avatar_profile(req: dict[str, Any]) -> dict[str, Any]:
+        ad = platform_cli.get_adapter("douyin")
+        if not ad:
+            raise HTTPException(404, "未注册抖音适配器")
+        profile = str(req.get("profile") or "").strip()
+        confirmed = bool(req.get("confirmed"))
+        try:
+            res = ad.avatar_update_profile(profile, confirmed=confirmed)
+            if not res.get("ok"):
+                raise HTTPException(502, res.get("error") or "更新人设失败")
+            db.log_event(conn, "运营", "抖音 AI 分身", "更新在线人设", profile[:30])
+            return {"ok": True, "result": res, "avatar": ad.avatar_status()}
+        except ValueError as exc:
+            raise HTTPException(400, str(exc)) from exc
 
     @app.post("/api/proactive/scan")
     def api_proactive_scan(req: ProactiveScanReq | None = None) -> dict[str, Any]:

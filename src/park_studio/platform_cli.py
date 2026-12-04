@@ -467,33 +467,287 @@ class DouyinOpenCLIAdapter(PlatformCLIAdapter):
             return None
         if code != 0 or payload.get("ok") is False:
             return None
+        out: list[dict[str, Any]] = []
         data = payload.get("data") if isinstance(payload.get("data"), dict) else {}
-        raw_list = data.get("list") or data.get("videos") or data.get("VideoList") or data.get("aweme_list") or []
+        inner = data.get("data") if isinstance(data.get("data"), dict) else data
+        raw_list = (
+            inner.get("AwemeList")
+            or inner.get("Items")
+            or inner.get("list")
+            or inner.get("videos")
+            or inner.get("VideoList")
+            or inner.get("aweme_list")
+            or data.get("list")
+            or data.get("videos")
+            or []
+        )
         if not isinstance(raw_list, list):
             return None
 
-        out: list[dict[str, Any]] = []
         for it in raw_list:
             if not isinstance(it, dict):
                 continue
-            wid = str(it.get("item_id") or it.get("video_id") or it.get("aweme_id") or it.get("VideoId") or "").strip()
-            title = str(it.get("title") or it.get("desc") or it.get("Title") or "").strip()
+            info = it.get("ItemInfo") if isinstance(it.get("ItemInfo"), dict) else it
+            base = info.get("BaseInfo") if isinstance(info.get("BaseInfo"), dict) else info
+            stats = (
+                info.get("StatisticsInfo")
+                if isinstance(info.get("StatisticsInfo"), dict)
+                else (info.get("statistics") if isinstance(info.get("statistics"), dict) else info)
+            )
+            share = info.get("ShareInfo") if isinstance(info.get("ShareInfo"), dict) else {}
+
+            wid = str(
+                base.get("Id")
+                or it.get("item_id")
+                or it.get("video_id")
+                or it.get("aweme_id")
+                or it.get("VideoId")
+                or ""
+            ).strip()
+            title = str(
+                base.get("ItemTitle")
+                or base.get("Desc")
+                or it.get("title")
+                or it.get("desc")
+                or it.get("Title")
+                or ""
+            ).strip()
             if not wid and not title:
                 continue
-            stats = it.get("statistics") if isinstance(it.get("statistics"), dict) else it
+
+            pub_raw = base.get("CreateTime") or it.get("create_time") or it.get("published_at") or it.get("CreateTime") or ""
+            pub_ts = int(pub_raw) if str(pub_raw).isdigit() else 0
+            views = int(stats.get("PlayCount") or stats.get("play_count") or stats.get("views") or 0)
+            likes = int(stats.get("DiggCountI64") or stats.get("DiggCount") or stats.get("digg_count") or stats.get("likes") or 0)
+            comments = int(stats.get("CommentCountI64") or stats.get("CommentCount") or stats.get("comment_count") or stats.get("comments") or 0)
+            favorites = int(stats.get("CollectCount") or stats.get("collect_count") or stats.get("favorites") or 0)
+            shares = int(stats.get("ShareCountI64") or stats.get("ShareCount") or stats.get("share_count") or stats.get("shares") or 0)
+            share_url = str(share.get("Url") or it.get("share_url") or (f"https://www.douyin.com/video/{wid}" if wid.isdigit() else ""))
+
             out.append({
                 "work_id": wid or title[:32],
                 "title": title or wid,
-                "published_at": str(it.get("create_time") or it.get("published_at") or it.get("CreateTime") or ""),
-                "views": int(stats.get("play_count") or stats.get("views") or 0),
-                "likes": int(stats.get("digg_count") or stats.get("likes") or 0),
-                "comments": int(stats.get("comment_count") or stats.get("comments") or 0),
-                "favorites": int(stats.get("collect_count") or stats.get("favorites") or 0),
-                "shares": int(stats.get("share_count") or stats.get("shares") or 0),
-                "url": str(it.get("share_url") or (f"https://www.douyin.com/video/{wid}" if wid.isdigit() else "")),
+                "published_at": str(pub_raw),
+                "published_ts": pub_ts,
+                "views": views,
+                "likes": likes,
+                "comments": comments,
+                "favorites": favorites,
+                "shares": shares,
+                "url": share_url,
                 "source": "official_cli",
+                "raw": {"cli_source": "douyin-open-cli", "cli_has_views": views > 0},
             })
         return out
+
+    def user_profile(self) -> dict[str, Any]:
+        """只读获取当前授权抖音账号昵称、粉丝数与作品数。"""
+        if not self.status().get("ready"):
+            return {"ok": False, "nickname": "", "followers": 0, "awemeCount": 0}
+        try:
+            code, payload, _ = self.run_cmd(["user", "profile"], timeout_s=15.0)
+        except Exception:
+            return {"ok": False, "nickname": "", "followers": 0, "awemeCount": 0}
+        if code != 0 or payload.get("ok") is False:
+            return {"ok": False, "nickname": "", "followers": 0, "awemeCount": 0}
+        data = payload.get("data") if isinstance(payload.get("data"), dict) else {}
+        inner = data.get("data") if isinstance(data.get("data"), dict) else data
+        ui = inner.get("UserInfo") if isinstance(inner.get("UserInfo"), dict) else inner
+        return {
+            "ok": True,
+            "nickname": str(ui.get("Nickname") or ui.get("nickname") or ""),
+            "followers": int(ui.get("FollowerCount") or ui.get("follower_count") or 0),
+            "awemeCount": int(ui.get("AwemeCount") or ui.get("aweme_count") or 0),
+        }
+
+    @staticmethod
+    def _extract_comments_result(payload: dict[str, Any]) -> tuple[list[dict[str, Any]], int, int, bool]:
+        """兼容 douyin-open-cli comment list 的多层嵌套响应。"""
+        def _find(obj: Any) -> dict[str, Any] | None:
+            if isinstance(obj, dict):
+                if isinstance(obj.get("comments"), list):
+                    return obj
+                for v in obj.values():
+                    hit = _find(v)
+                    if hit is not None:
+                        return hit
+            elif isinstance(obj, list):
+                for it in obj:
+                    hit = _find(it)
+                    if hit is not None:
+                        return hit
+            return None
+
+        node = _find(payload) or {}
+        raw_comments = node.get("comments") if isinstance(node.get("comments"), list) else []
+        total = int(node.get("total") or len(raw_comments))
+        cursor = int(node.get("cursor") or 0)
+        has_more = bool(node.get("has_more"))
+        return raw_comments, total, cursor, has_more
+
+    def list_comments(self, video_id: str, *, page_size: int = 30, cursor: int = 0) -> dict[str, Any]:
+        """拉取指定作品的真实评论列表。"""
+        if not self.status().get("ready"):
+            return {"ok": False, "comments": [], "total": 0, "error": "抖音官方 CLI 未就绪"}
+        args = ["comment", "list", "--video-id", str(video_id), "--page-size", str(max(1, min(50, int(page_size))))]
+        if cursor > 0:
+            args.extend(["--cursor", str(int(cursor))])
+        try:
+            code, payload, err = self.run_cmd(args, timeout_s=20.0)
+        except Exception as exc:
+            return {"ok": False, "comments": [], "total": 0, "error": str(exc)}
+        if code != 0 or payload.get("ok") is False:
+            return {"ok": False, "comments": [], "total": 0, "error": err or str(payload.get("error") or "拉取评论失败")}
+        raw_comments, total, next_cursor, has_more = self._extract_comments_result(payload)
+        items: list[dict[str, Any]] = []
+        for cm in raw_comments:
+            if not isinstance(cm, dict):
+                continue
+            cid = str(cm.get("cid") or cm.get("comment_id") or "").strip()
+            text = str(cm.get("text") or "").strip()
+            if not cid or not text:
+                continue
+            user_obj = cm.get("user") if isinstance(cm.get("user"), dict) else {}
+            items.append({
+                "comment_id": cid,
+                "video_id": str(video_id),
+                "nickname": str(cm.get("nickname") or user_obj.get("nickname") or "抖音用户"),
+                "text": text,
+                "digg_count": int(cm.get("digg_count") or 0),
+                "reply_count": int(cm.get("reply_comment_total") or cm.get("reply_count") or 0),
+                "create_time": int(cm.get("create_time") or 0),
+            })
+        return {"ok": True, "comments": items, "total": total, "cursor": next_cursor, "hasMore": has_more}
+
+    def reply_comment(self, video_id: str, comment_id: str, text: str, *, confirmed: bool = False) -> dict[str, Any]:
+        """在用户明确确认（confirmed=True）后回复指定评论。"""
+        if not confirmed:
+            raise ValueError("安全拦截：必须由用户明确确认回复正文（confirmed=True）后才能调用官方 CLI 发送评论")
+        clean_text = (text or "").strip()
+        if not clean_text:
+            raise ValueError("回复内容不能为空")
+        if not self.status().get("ready"):
+            raise RuntimeError("抖音官方 CLI 尚未授权就绪，请先扫码登录")
+        code, payload, err = self.run_cmd(
+            ["comment", "reply", "--video-id", str(video_id), "--comment-id", str(comment_id), "--text", clean_text, "--yes"],
+            timeout_s=25.0,
+        )
+        ok = bool(code == 0 and payload.get("ok") is not False)
+        return {
+            "ok": ok,
+            "videoId": str(video_id),
+            "commentId": str(comment_id),
+            "text": clean_text,
+            "error": "" if ok else (err or str(payload.get("error") or payload.get("data") or "发送评论失败")),
+        }
+
+    def avatar_status(self) -> dict[str, Any]:
+        """只读查询当前账号的 AI 分身状态、已开通场景、运行方式与音色状态。"""
+        st = self.status()
+        if not st.get("ready"):
+            return {
+                "ok": False,
+                "ready": False,
+                "exists": False,
+                "nickname": "",
+                "scenes": [],
+                "profile": "",
+                "hasVoice": False,
+                "hasCustomCode": False,
+                "hint": st.get("hint") or "抖音官方 CLI 尚未授权就绪",
+            }
+        prof = self.user_profile()
+        nickname = prof.get("nickname") or ""
+
+        def _safe(args: list[str]) -> tuple[int, dict[str, Any]]:
+            try:
+                c, p, _ = self.run_cmd(args, timeout_s=15.0)
+                return c, p
+            except Exception:
+                return 1, {}
+
+        c_biz, p_biz = _safe(["avatar", "biz", "list"])
+        biz_data = (p_biz.get("data") or {}).get("data") if isinstance((p_biz.get("data") or {}).get("data"), dict) else (p_biz.get("data") or {})
+        biz_ids = biz_data.get("BizIdList") if isinstance(biz_data.get("BizIdList"), list) else []
+        ext_ids = biz_data.get("ExternalBizIdList") if isinstance(biz_data.get("ExternalBizIdList"), list) else []
+
+        c_prof, p_prof = _safe(["avatar", "profile", "get"])
+        prof_data = (p_prof.get("data") or {}).get("data") if isinstance((p_prof.get("data") or {}).get("data"), dict) else (p_prof.get("data") or {})
+        online_profile = str(prof_data.get("OnlineProfile") or "") if (c_prof == 0 and p_prof.get("ok") is not False) else ""
+        online_key = str(prof_data.get("OnlineConfigKey") or "") if (c_prof == 0 and p_prof.get("ok") is not False) else ""
+
+        c_voice, p_voice = _safe(["avatar", "voice", "query"])
+        voice_data = (p_voice.get("data") or {}).get("data") if isinstance((p_voice.get("data") or {}).get("data"), dict) else (p_voice.get("data") or {})
+        has_voice = bool(c_voice == 0 and voice_data.get("has_avatar_voice") and int(voice_data.get("generate_status") or 0) == 2)
+
+        c_hc, p_hc = _safe(["high-code-avatar", "get"])
+        hc_data = (p_hc.get("data") or {}).get("data") if isinstance((p_hc.get("data") or {}).get("data"), dict) else (p_hc.get("data") or {})
+        has_custom_code = bool(c_hc == 0 and hc_data.get("Exists"))
+
+        exists = bool(biz_ids or online_key or online_profile)
+        scene_meta = [
+            ("format", "AI 聊天", "粉丝在抖音分身聊天窗口主动对话时自动响应"),
+            ("im_doppe_single_chat", "私信（被动承接）", "粉丝主动发单聊私信时 24h 自动承接，绝不主动群发私信"),
+            ("comment", "作品评论区", "作品收到新评论时端内自动回复（建议成熟后再开）"),
+        ]
+        scenes = []
+        for bid, label, desc in scene_meta:
+            active = bid in biz_ids
+            mode = "custom" if (active and bid in ext_ids) else ("official" if active else "off")
+            mode_label = "自己写代码定制" if mode == "custom" else ("官方托管" if mode == "official" else "未开通")
+            scenes.append({
+                "id": bid,
+                "label": label,
+                "desc": desc,
+                "active": active,
+                "mode": mode,
+                "modeLabel": mode_label,
+            })
+
+        return {
+            "ok": True,
+            "ready": True,
+            "exists": exists,
+            "nickname": nickname,
+            "scenes": scenes,
+            "activeCount": sum(1 for s in scenes if s["active"]),
+            "profile": online_profile,
+            "hasVoice": has_voice,
+            "hasCustomCode": has_custom_code,
+            "hint": "AI 分身已就绪" if exists else "当前账号尚未创建 AI 分身",
+        }
+
+    def avatar_toggle_scene(self, biz_id: str, enable: bool, *, confirmed: bool = False) -> dict[str, Any]:
+        """开通或关闭单个 AI 分身场景（仅允许 format / im_doppe_single_chat / comment）。"""
+        if not confirmed:
+            raise ValueError("安全拦截：切换 AI 分身场景需要用户明确确认（confirmed=True）")
+        allowed = {"format", "im_doppe_single_chat", "comment"}
+        if biz_id not in allowed:
+            raise ValueError("仅支持管理 AI 聊天、私信、作品评论区三个场景（不支持群聊）")
+        action = "activate" if enable else "close"
+        code, payload, err = self.run_cmd(["avatar", "biz", action, "--biz-id", biz_id, "--yes"], timeout_s=20.0)
+        ok = bool(code == 0 and payload.get("ok") is not False)
+        return {
+            "ok": ok,
+            "scene": biz_id,
+            "enabled": enable,
+            "error": "" if ok else (err or str(payload.get("error") or "切换场景失败")),
+        }
+
+    def avatar_update_profile(self, profile: str, *, confirmed: bool = False) -> dict[str, Any]:
+        """更新官方托管 AI 分身的在线人设文本。"""
+        if not confirmed:
+            raise ValueError("安全拦截：修改分身人设需要用户明确确认（confirmed=True）")
+        clean = (profile or "").strip()
+        if not clean:
+            raise ValueError("分身人设内容不能为空")
+        code, payload, err = self.run_cmd(["avatar", "profile", "update", "--profile", clean, "--yes"], timeout_s=20.0)
+        ok = bool(code == 0 and payload.get("ok") is not False)
+        return {
+            "ok": ok,
+            "profile": clean,
+            "error": "" if ok else (err or str(payload.get("error") or "更新人设失败")),
+        }
 
 
 # ── 全局官方 CLI 适配器注册表 ──

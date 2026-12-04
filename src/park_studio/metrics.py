@@ -742,8 +742,11 @@ def upsert_works(conn: sqlite3.Connection, works: list[dict[str, Any]]) -> int:
                  published_at=CASE WHEN excluded.published_at != '' THEN excluded.published_at ELSE platform_works.published_at END,
                  published_ts=CASE WHEN excluded.published_ts > 0 THEN excluded.published_ts ELSE platform_works.published_ts END,
                  duration_sec=CASE WHEN excluded.duration_sec > 0 THEN excluded.duration_sec ELSE platform_works.duration_sec END,
-                 views=excluded.views, likes=excluded.likes, comments=excluded.comments,
-                 favorites=excluded.favorites, shares=excluded.shares,
+                 views=CASE WHEN excluded.views > 0 THEN excluded.views ELSE platform_works.views END,
+                 likes=CASE WHEN excluded.likes > 0 THEN excluded.likes ELSE platform_works.likes END,
+                 comments=CASE WHEN excluded.comments > 0 THEN excluded.comments ELSE platform_works.comments END,
+                 favorites=CASE WHEN excluded.favorites > 0 THEN excluded.favorites ELSE platform_works.favorites END,
+                 shares=CASE WHEN excluded.shares > 0 THEN excluded.shares ELSE platform_works.shares END,
                  raw_json=excluded.raw_json, collected_at=excluded.collected_at""",
             (
                 pid, wid, str(w.get("title") or "未命名作品"), str(w.get("url") or ""),
@@ -757,8 +760,12 @@ def upsert_works(conn: sqlite3.Connection, works: list[dict[str, Any]]) -> int:
             """INSERT INTO work_snapshots(day, platform, work_id, age_days, views, likes, comments, favorites, shares, collected_at)
                VALUES (?,?,?,?,?,?,?,?,?,?)
                ON CONFLICT(day, platform, work_id) DO UPDATE SET
-                 age_days=excluded.age_days, views=excluded.views, likes=excluded.likes,
-                 comments=excluded.comments, favorites=excluded.favorites, shares=excluded.shares,
+                 age_days=excluded.age_days,
+                 views=CASE WHEN excluded.views > 0 THEN excluded.views ELSE work_snapshots.views END,
+                 likes=CASE WHEN excluded.likes > 0 THEN excluded.likes ELSE work_snapshots.likes END,
+                 comments=CASE WHEN excluded.comments > 0 THEN excluded.comments ELSE work_snapshots.comments END,
+                 favorites=CASE WHEN excluded.favorites > 0 THEN excluded.favorites ELSE work_snapshots.favorites END,
+                 shares=CASE WHEN excluded.shares > 0 THEN excluded.shares ELSE work_snapshots.shares END,
                  collected_at=excluded.collected_at""",
             (
                 today, pid, wid, age,
@@ -802,7 +809,11 @@ async def collect_all_works(
     wanted = [p for p in enabled_all if p in COLLECTORS]
     cdp_wanted: list[str] = []
 
-    # 1. 有官方 CLI 且已授权的平台优先走官方 CLI 采集作品列表；无 CLI 或返回空时平滑回退 Chrome CDP
+    # 1. 有官方 CLI 且已授权的平台优先走官方 CLI 采集作品列表；
+    #    若官方 CLI 返回的字段不含播放量/留存（如抖音开放平台 video list），在保留历史播放与留存的同时：
+    #    - 若专用 Chrome 已在线，则自动叠加 CDP 补全播放量与 2s/5s 深度留存（hybrid_cli_cdp）；
+    #    - 若 Chrome 未运行，也不强制拉起 Chrome，直接保留 CLI 互动同步成果。
+    cli_enriched_pids: set[str] = set()
     for pid in wanted:
         tr = platform_cli.resolve_transport(pid, cfg)
         if tr["transport"] == "official_cli":
@@ -812,20 +823,40 @@ async def collect_all_works(
                 norm_rows = []
                 for item in cli_rows:
                     raw_pub = item.get("published_at") or ""
-                    pub_day = _ts_to_day(int(raw_pub)) if str(raw_pub).isdigit() else str(raw_pub)[:10]
-                    norm_rows.append({**item, "platform": pid, "published_at": pub_day})
+                    pub_ts = int(item.get("published_ts") or (int(raw_pub) if str(raw_pub).isdigit() else 0))
+                    pub_day = _ts_to_day(pub_ts) if pub_ts else str(raw_pub)[:10]
+                    norm_rows.append({**item, "platform": pid, "published_at": pub_day, "published_ts": pub_ts})
                 n = upsert_works(conn, norm_rows)
                 total_saved += n
                 tot_v = sum(int(r.get("views") or 0) for r in norm_rows)
                 if n > 0:
                     pname = platforms.PLATFORM_SPECS[pid]["name"]
                     db.record_sync_state(conn, pid, "works", "ok", count=n, error_msg="", at_str=now_str)
-                    per_plat[pid] = {"ok": True, "status": "ok", "transport": "official_cli", "count": n, "views": tot_v, "updatedAt": now_str}
-                    db.log_event(conn, "采流量", pname, "官方 CLI 采集作品", f"实测 {n} 条作品 · 累计 {tot_v:,} 播放")
+                    per_plat[pid] = {
+                        "ok": True,
+                        "status": "ok",
+                        "transport": "official_cli",
+                        "count": n,
+                        "views": tot_v,
+                        "updatedAt": now_str,
+                        "note": "" if tot_v > 0 else "官方 CLI 已同步基础作品与赞/评/藏/转；专用 Chrome 在线时自动补全播放与 2s/5s 留存",
+                    }
+                    db.log_event(
+                        conn, "采流量", pname, "官方 CLI 采集作品",
+                        f"实测 {n} 条作品 · 累计 {tot_v:,} 播放" if tot_v > 0 else f"实测 {n} 条作品互动（保留历史播放与留存）",
+                    )
+                    # 若官方接口未返回播放量且专用 Chrome 当前已在线，追加走 CDP 补齐播放与深度留存
+                    if tot_v == 0:
+                        try:
+                            if cdp.chrome_status(cfg).get("online"):
+                                cli_enriched_pids.add(pid)
+                                cdp_wanted.append(pid)
+                        except Exception:
+                            pass
                     continue
         cdp_wanted.append(pid)
 
-    # 2. 其余平台（或 CLI 暂未返回数据的平台）自动回退专用 Chrome CDP
+    # 2. 其余平台（或需要 CDP 补全播放/留存的平台）走专用 Chrome CDP
     if cdp_wanted:
         st = cdp.chrome_status(cfg)
         if not st["online"]:
@@ -833,16 +864,19 @@ async def collect_all_works(
         async with cdp.CDPClient(st["ws_url"], cmd_timeout=18.0) as client:
             for pid in cdp_wanted:
                 pname = platforms.PLATFORM_SPECS[pid]["name"]
+                is_hybrid = pid in cli_enriched_pids
                 try:
                     rows = await COLLECTORS[pid](client)
                     n = upsert_works(conn, rows)
-                    total_saved += n
+                    if not is_hybrid:
+                        total_saved += n
                     tot_v = sum(int(r.get("views") or 0) for r in rows)
                     if n > 0:
-                        db.record_sync_state(conn, pid, "works", "ok", count=n, error_msg="", at_str=now_str)
-                        per_plat[pid] = {"ok": True, "status": "ok", "transport": "cdp", "count": n, "views": tot_v, "updatedAt": now_str}
-                        db.log_event(conn, "采流量", pname, "采集作品流量", f"实测 {n} 条作品 · 累计 {tot_v:,} 播放")
-                    else:
+                        tr_label = "hybrid_cli_cdp" if is_hybrid else "cdp"
+                        db.record_sync_state(conn, pid, "works", "ok", count=max(n, int(per_plat.get(pid, {}).get("count") or 0)), error_msg="", at_str=now_str)
+                        per_plat[pid] = {"ok": True, "status": "ok", "transport": tr_label, "count": max(n, int(per_plat.get(pid, {}).get("count") or 0)), "views": tot_v, "updatedAt": now_str}
+                        db.log_event(conn, "采流量", pname, "CLI+CDP 融合补全" if is_hybrid else "采集作品流量", f"实测 {n} 条作品 · 累计 {tot_v:,} 播放")
+                    elif not is_hybrid:
                         pstate = (ps_rows.get(pid) or {}).get("state", "warn")
                         if pstate != "ok":
                             reason = f"{pname} 尚未登录或登录态过期，请先去「系统」点登录"
@@ -857,6 +891,10 @@ async def collect_all_works(
                             errors.append({"platform": pid, "name": pname, "kind": "works", "status": "error", "error": reason})
                             db.log_event(conn, "采流量", pname, "采集作品流量", "未解析到作品（可能改版）")
                 except Exception as exc:
+                    if is_hybrid:
+                        # 融合补全失败不影响已成功的 CLI 基础同步
+                        db.log_event(conn, "采流量", pname, "CDP 深度补全跳过", str(exc)[:60])
+                        continue
                     err_txt = f"{pname} 采集异常：{str(exc)[:140]}"
                     db.record_sync_state(conn, pid, "works", "error", count=0, error_msg=err_txt, at_str=now_str)
                     per_plat[pid] = {"ok": False, "status": "error", "transport": "cdp", "count": 0, "error": err_txt}

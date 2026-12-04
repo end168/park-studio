@@ -250,13 +250,14 @@
     PS.toast(cur === 'dark' ? '已切换深色模式' : '已切换浅色模式');
   };
 
-  // 五大顶层悬浮玻璃胶囊 Tab：[ 中控 | 选题 | 剪辑 | 发布 | 复盘 ]
+  // 六大顶层悬浮玻璃胶囊 Tab：[ 中控 | 选题 | 剪辑 | 发布 | 复盘 | 运营 ]
   const WS_LIST = [
     { key: 'hub',     name: '中控', icon: 'dashboard', def: '#dashboard' },
     { key: 'topic',   name: '选题', icon: 'star',      def: '#source' },
     { key: 'cut',     name: '剪辑', icon: 'film',      def: '#cut' },
     { key: 'publish', name: '发布', icon: 'send',      def: '#pub-confirm' },
     { key: 'review',  name: '复盘', icon: 'chart',     def: '#review' },
+    { key: 'ops',     name: '运营', icon: 'spark',     def: '#ops' },
   ];
 
   function wsOf(active) {
@@ -265,6 +266,7 @@
     if (['cut-todo', 'cut', 'cut-done', 'materials'].includes(active)) return 'cut';
     if (['pub-todo', 'pub-pack', 'pub-confirm', 'pub-sent'].includes(active)) return 'publish';
     if (['review', 'conversion'].includes(active)) return 'review';
+    if (['ops', 'ops-avatar', 'clients'].includes(active)) return 'ops';
     return 'more';
   }
 
@@ -343,10 +345,17 @@
         { id: 'conversion', label: '转化归因',            href: '#conversion', on: active === 'conversion' },
       ];
     }
+    if (ws === 'ops') {
+      const pendingHi = Number(PS.S.opsOverview?.funnel?.highIntentPending || 0);
+      return [
+        { id: 'ops',        label: '评论雷达 · 转化漏斗', href: '#ops',        on: active === 'ops', count: pendingHi ? `${pendingHi} 待承接` : '', hot: !!pendingHi },
+        { id: 'ops-avatar', label: 'AI 分身控制台',       href: '#ops-avatar', on: active === 'ops-avatar' },
+        { id: 'clients',    label: '咨询客户 CRM',        href: '#clients',    on: active === 'clients', count: clientN || '' },
+      ];
+    }
     return [
       { id: 'settings', label: '系统',     href: '#settings', on: active === 'settings' },
       { id: 'position', label: '我的定位', href: '#position', on: active === 'position' },
-      { id: 'clients',  label: '咨询客户', href: '#clients',  on: active === 'clients', count: clientN || '' },
       { id: 'site',     label: '个人网站', href: '#site',     on: active === 'site' },
       { id: 'kb',       label: '知识库',   href: '#kb',       on: active === 'kb', count: kbN || '' },
       { id: 'releases', label: '上新',     href: '#releases', on: active === 'releases' },
@@ -372,7 +381,9 @@
       { label: '已发 · 全平台真实矩阵与日历', kind: '发布', hash: '#pub-sent' },
       { label: '复盘与抖音作品分析', kind: '复盘', hash: '#review' },
       { label: '转化归因 · 自有站 UTM 漏斗', kind: '复盘', hash: '#conversion' },
-      { label: '咨询客户 CRM', kind: '系统', hash: '#clients' },
+      { label: '运营 · 评论商机雷达与转化漏斗', kind: '运营', hash: '#ops' },
+      { label: '运营 · 抖音 AI 分身控制台', kind: '运营', hash: '#ops-avatar' },
+      { label: '咨询客户 CRM', kind: '运营', hash: '#clients' },
       { label: '个人网站接入与连通性检查', kind: '系统', hash: '#site' },
       { label: '知识库 · Obsidian 接入文件夹与笔记检索', kind: '系统', hash: '#kb' },
       { label: '我的定位（完整定位卡）', kind: '系统', hash: '#position' },
@@ -828,6 +839,8 @@
       if ('workflowItem' in b) PS.S.workflowItem = b.workflowItem || null;
       if (Array.isArray(b.workflows)) PS.S.workflows = b.workflows;
       if (Array.isArray(b.inbox)) PS.S.inbox = b.inbox;
+      if (b.cliAdapters) PS.S.cliAdapters = b.cliAdapters;
+      if (b.opsOverview) PS.S.opsOverview = b.opsOverview;
       if (b.proactive) PS.S.proactive = b.proactive;
       PS.S.needsOnboarding = !!b.needsOnboarding;
       PS.lastSyncError = '';

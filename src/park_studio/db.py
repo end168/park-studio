@@ -306,6 +306,31 @@ CREATE TABLE IF NOT EXISTS kv (
     v TEXT NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS comment_leads (
+    platform TEXT NOT NULL DEFAULT 'douyin',
+    work_id TEXT NOT NULL,
+    comment_id TEXT NOT NULL,
+    work_title TEXT NOT NULL DEFAULT '',
+    author_name TEXT NOT NULL DEFAULT '',
+    text TEXT NOT NULL DEFAULT '',
+    digg_count INTEGER NOT NULL DEFAULT 0,
+    reply_count INTEGER NOT NULL DEFAULT 0,
+    comment_ts INTEGER NOT NULL DEFAULT 0,
+    intent TEXT NOT NULL DEFAULT 'general',
+    intent_tag TEXT NOT NULL DEFAULT '',
+    intent_score INTEGER NOT NULL DEFAULT 0,
+    status TEXT NOT NULL DEFAULT 'pending',
+    draft_reply TEXT NOT NULL DEFAULT '',
+    template_key TEXT NOT NULL DEFAULT 'dm_guide',
+    replied_text TEXT NOT NULL DEFAULT '',
+    replied_at TEXT DEFAULT NULL,
+    client_id INTEGER DEFAULT NULL,
+    topic_id INTEGER DEFAULT NULL,
+    collected_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    PRIMARY KEY (platform, work_id, comment_id)
+);
+
 CREATE TABLE IF NOT EXISTS platform_sync_state (
     platform TEXT NOT NULL,
     kind TEXT NOT NULL,
