@@ -182,7 +182,10 @@ class CDPClient:
         self._session_aliases: dict[str, str] = {}
 
     async def __aenter__(self) -> "CDPClient":
-        self._ws = await websockets.connect(self.ws_url, max_size=16 * 1024 * 1024, proxy=None)
+        try:
+            self._ws = await websockets.connect(self.ws_url, max_size=16 * 1024 * 1024, proxy=None)
+        except TypeError:
+            self._ws = await websockets.connect(self.ws_url, max_size=16 * 1024 * 1024)
         self._reader_task = asyncio.create_task(self._read_loop())
         await self.send("Target.setDiscoverTargets", {"discover": True})
         return self
