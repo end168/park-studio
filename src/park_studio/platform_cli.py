@@ -76,6 +76,10 @@ class PlatformCLIAdapter:
     cli_name: str = ""
     display_name: str = ""
     install_doc_url: str = ""
+    capabilities: dict[str, bool] = {}
+
+    def supports(self, capability: str) -> bool:
+        return bool(self.capabilities.get((capability or "").strip().lower(), False))
 
     def find_binary(self) -> str:
         return _find_cli_binary(self.cli_name)
@@ -147,6 +151,18 @@ class DouyinOpenCLIAdapter(PlatformCLIAdapter):
     cli_name = "douyin-open-cli"
     display_name = "抖音官方 CLI"
     install_doc_url = "https://lf-aihub.douyinpic.com/obj/developer/douyin-open-cli/douyin-open-cli-installation-guide.md"
+    # 对应 douyin-open-cli v1.0.11 官方能力矩阵：
+    # 仍在线：works(video list)、video_text(video text/parse)、favorites(user favorites)、avatar(分身与自建代码)
+    # 已下线（服务端 err_no=28001056）：publish(投稿)、followers(粉丝数/资料)、comments(评论读写) → 自动回退 Chrome CDP
+    capabilities: dict[str, bool] = {
+        "works": True,
+        "video_text": True,
+        "favorites": True,
+        "avatar": True,
+        "publish": False,
+        "followers": False,
+        "comments": False,
+    }
 
     def _version(self, binary: str) -> str:
         with _STATUS_LOCK:
@@ -210,13 +226,13 @@ class DouyinOpenCLIAdapter(PlatformCLIAdapter):
         cred_status = str(data.get("credential_status") or ("valid" if logged_in else "unknown"))
         open_id = str(data.get("open_id") or "")
         missing_scopes = data.get("missing_scopes") if isinstance(data.get("missing_scopes"), list) else []
-        # 只要本地已登录且未缺失核心投稿/读数 scope，即可优先走官方 CLI（access token 过期会由 CLI 自动续期）
-        core_needed = {"video.create", "user.video.list.info"}
+        # v1.0.11 已下线 video.create，只校验仍在线的核心作品读取 scope（token 过期会由 CLI 自动续期）
+        core_needed = {"user.video.list.info"}
         missing_core = [s for s in missing_scopes if s in core_needed]
         ready = bool(logged_in and not missing_core)
 
         if ready:
-            hint = "抖音官方 CLI 已授权就绪（发布与采数优先走官方通道，自动续期）"
+            hint = "抖音官方 CLI 已授权就绪（作品列表/口播文本与 AI 分身走官方通道；投稿/粉丝/评论自动回退 Chrome CDP）"
         elif logged_in and missing_core:
             hint = f"抖音官方 CLI 缺少必要权限（{', '.join(missing_core)}），请重新扫码或使用 Chrome CDP 回退"
         else:
@@ -235,6 +251,7 @@ class DouyinOpenCLIAdapter(PlatformCLIAdapter):
             "openId": open_id,
             "credentialStatus": cred_status,
             "missingScopes": missing_scopes,
+            "capabilities": dict(self.capabilities),
             "exitCode": code,
             "reason": "" if ready else str(data.get("reauthorization_reason") or cred_status or "not_logged_in"),
             "hint": hint,
@@ -439,6 +456,8 @@ class DouyinOpenCLIAdapter(PlatformCLIAdapter):
         }
 
     def collect_followers(self) -> dict[str, Any] | None:
+        if not self.supports("followers"):
+            return None
         if not self.status().get("ready"):
             return None
         try:
@@ -539,7 +558,9 @@ class DouyinOpenCLIAdapter(PlatformCLIAdapter):
         return out
 
     def user_profile(self) -> dict[str, Any]:
-        """只读获取当前授权抖音账号昵称、粉丝数与作品数。"""
+        """只读获取当前授权抖音账号昵称、粉丝数与作品数（v1.0.11 已下线该接口时直接短路避免无效耗时）。"""
+        if not self.supports("followers"):
+            return {"ok": False, "nickname": "", "followers": 0, "awemeCount": 0, "retired": True}
         if not self.status().get("ready"):
             return {"ok": False, "nickname": "", "followers": 0, "awemeCount": 0}
         try:
@@ -585,6 +606,14 @@ class DouyinOpenCLIAdapter(PlatformCLIAdapter):
 
     def list_comments(self, video_id: str, *, page_size: int = 30, cursor: int = 0) -> dict[str, Any]:
         """拉取指定作品的真实评论列表。"""
+        if not self.supports("comments"):
+            return {
+                "ok": False,
+                "retired": True,
+                "comments": [],
+                "total": 0,
+                "error": "抖音官方 CLI（v1.0.11）已下线评论拉取接口，现有评论情报与话术库仍可正常使用；请直接打开抖音创作者中心查看最新评论",
+            }
         if not self.status().get("ready"):
             return {"ok": False, "comments": [], "total": 0, "error": "抖音官方 CLI 未就绪"}
         args = ["comment", "list", "--video-id", str(video_id), "--page-size", str(max(1, min(50, int(page_size))))]
@@ -624,6 +653,15 @@ class DouyinOpenCLIAdapter(PlatformCLIAdapter):
         clean_text = (text or "").strip()
         if not clean_text:
             raise ValueError("回复内容不能为空")
+        if not self.supports("comments"):
+            return {
+                "ok": False,
+                "retired": True,
+                "videoId": str(video_id),
+                "commentId": str(comment_id),
+                "text": clean_text,
+                "error": "抖音官方 CLI（v1.0.11）已下线评论回复接口，请在评论雷达点「复制回复」前往抖音创作者中心粘贴并标记已回",
+            }
         if not self.status().get("ready"):
             raise RuntimeError("抖音官方 CLI 尚未授权就绪，请先扫码登录")
         code, payload, err = self.run_cmd(
@@ -639,7 +677,7 @@ class DouyinOpenCLIAdapter(PlatformCLIAdapter):
             "error": "" if ok else (err or str(payload.get("error") or payload.get("data") or "发送评论失败")),
         }
 
-    def avatar_status(self) -> dict[str, Any]:
+    def avatar_status(self, *, fallback_nickname: str = "") -> dict[str, Any]:
         """只读查询当前账号的 AI 分身状态、已开通场景、运行方式与音色状态。"""
         st = self.status()
         if not st.get("ready"):
@@ -654,8 +692,8 @@ class DouyinOpenCLIAdapter(PlatformCLIAdapter):
                 "hasCustomCode": False,
                 "hint": st.get("hint") or "抖音官方 CLI 尚未授权就绪",
             }
-        prof = self.user_profile()
-        nickname = prof.get("nickname") or ""
+        prof = self.user_profile() if self.supports("followers") else {}
+        nickname = (prof.get("nickname") or "").strip() or (fallback_nickname or "").strip() or "抖音已授权账号"
 
         def _safe(args: list[str]) -> tuple[int, dict[str, Any]]:
             try:
@@ -684,9 +722,9 @@ class DouyinOpenCLIAdapter(PlatformCLIAdapter):
 
         exists = bool(biz_ids or online_key or online_profile)
         scene_meta = [
-            ("format", "AI 聊天", "粉丝在抖音分身聊天窗口主动对话时自动响应"),
+            ("format", "AI 聊天", "粉丝在抖音分身聊天窗口主动对话时自动响应（v1.0.11 支持主动推消息）"),
             ("im_doppe_single_chat", "私信（被动承接）", "粉丝主动发单聊私信时 24h 自动承接，绝不主动群发私信"),
-            ("comment", "作品评论区", "作品收到新评论时端内自动回复（建议成熟后再开）"),
+            ("comment", "作品评论区", "评论区有人 @ 你的账号时，由 AI 分身端内自动回复"),
         ]
         scenes = []
         for bid, label, desc in scene_meta:
@@ -774,31 +812,52 @@ def list_adapters_status(cfg: dict[str, Any] | None = None) -> dict[str, dict[st
     return out
 
 
-def resolve_transport(pid: str, cfg: dict[str, Any] | None = None) -> dict[str, Any]:
-    """统一通道路由：有官方 CLI 且已授权 → official_cli；否则自动回退 Chrome CDP。"""
+def resolve_transport(
+    pid: str,
+    cfg: dict[str, Any] | None = None,
+    *,
+    capability: str | None = None,
+) -> dict[str, Any]:
+    """统一通道路由：有官方 CLI 且已授权且支持目标 capability → official_cli；否则自动回退 Chrome CDP。"""
     mode = str((cfg or {}).get("platformTransportMode") or "cli_first").strip().lower()
     ad = get_adapter(pid)
     if mode == "cdp_only":
         return {"platform": pid, "transport": "cdp", "mode": mode, "cliInstalled": bool(ad and ad.find_binary()), "reason": "已配置仅用 Chrome CDP"}
     if not ad:
         return {"platform": pid, "transport": "cdp", "mode": mode, "cliInstalled": False, "reason": "该平台暂无官方 CLI，使用 Chrome CDP"}
+    cap = (capability or "").strip().lower()
+    if cap and not ad.supports(cap):
+        return {
+            "platform": pid,
+            "transport": "cdp",
+            "mode": mode,
+            "capability": cap,
+            "cliInstalled": bool(ad.find_binary()),
+            "cliName": ad.cli_name,
+            "capabilities": dict(ad.capabilities),
+            "reason": f"{ad.display_name} 未开放或已下线 {cap} 接口，自动回退 Chrome CDP",
+        }
     st = ad.status()
     if st["ready"]:
         return {
             "platform": pid,
             "transport": "official_cli",
             "mode": mode,
+            "capability": cap,
             "cliInstalled": True,
             "cliName": ad.cli_name,
             "openId": st.get("openId") or "",
+            "capabilities": dict(ad.capabilities),
             "reason": st["hint"],
         }
     return {
         "platform": pid,
         "transport": "cdp",
         "mode": mode,
+        "capability": cap,
         "cliInstalled": st["installed"],
         "cliName": ad.cli_name,
+        "capabilities": dict(ad.capabilities),
         "reason": st["hint"],
     }
 

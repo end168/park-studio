@@ -20,6 +20,8 @@ from typing import Any
 
 from . import config, db, platform_cli
 
+DOUYIN_CREATOR_COMMENT_URL = "https://creator.douyin.com/creator-micro/interactive/comment"
+
 REPLY_TEMPLATES: dict[str, dict[str, str]] = {
     "dm_guide": {
         "key": "dm_guide",
@@ -387,6 +389,14 @@ def sync_douyin_comments(
 ) -> dict[str, Any]:
     """从抖音官方 CLI 拉取近期作品的真实评论，分类高意向潜客与痛点提问，并同步到首页收件箱。"""
     ad = platform_cli.get_adapter("douyin")
+    if ad and not ad.supports("comments"):
+        return {
+            "ok": False,
+            "retired": True,
+            "synced": 0,
+            "highIntentNew": 0,
+            "error": "抖音官方 CLI（v1.0.11）已下线评论拉取接口；已有评论情报与话术库完整保留，请点「打开抖音评论管理」在专用 Chrome 查看最新评论",
+        }
     if not ad or not ad.status().get("ready"):
         return {"ok": False, "synced": 0, "highIntentNew": 0, "error": "抖音官方 CLI 尚未扫码授权就绪，请先在「系统」页连接"}
 
@@ -532,6 +542,34 @@ def reply_to_lead(
     db.log_event(conn, "运营", "抖音", "合规回复评论", f"模板 {template_key} · {clean[:28]}")
     conn.commit()
     return {"ok": True, "reply": res, "overview": build_ops_overview(conn)}
+
+
+def mark_lead_replied(
+    conn: sqlite3.Connection,
+    *,
+    work_id: str,
+    comment_id: str,
+    text: str,
+    template_key: str = "custom",
+) -> dict[str, Any]:
+    """在创作者中心手动粘贴回复后，合规校验并登记为已回复，确保 L3 回复率与话术复盘统计准确。"""
+    clean = (text or "").strip()
+    if not clean:
+        raise ValueError("回复内容不能为空")
+    comp = check_reply_compliance(clean)
+    if not comp["safe"]:
+        raise ValueError(f"合规拦截：{'；'.join(comp['warnings'])}")
+    now_iso = db.now_iso()
+    conn.execute(
+        """UPDATE comment_leads
+           SET status=CASE WHEN status='converted' THEN 'converted' ELSE 'replied' END,
+               draft_reply=?, template_key=?, replied_text=?, replied_at=?, updated_at=?
+           WHERE platform='douyin' AND work_id=? AND comment_id=?""",
+        (clean, template_key or "custom", clean, now_iso, now_iso, str(work_id), str(comment_id)),
+    )
+    db.log_event(conn, "运营", "抖音", "登记手动回复", f"模板 {template_key} · {clean[:28]}")
+    conn.commit()
+    return {"ok": True, "overview": build_ops_overview(conn)}
 
 
 def convert_lead_to_client(
@@ -797,6 +835,7 @@ def build_ops_overview(conn: sqlite3.Connection, cfg: dict[str, Any] | None = No
         "leadToClientPct": round((converted_from_comments / high_intent_total) * 100, 1) if high_intent_total > 0 else 0.0,
     }
 
+    ad = platform_cli.get_adapter("douyin")
     return {
         "funnel": funnel,
         "intelligence": build_comment_intelligence(leads_rows),
@@ -805,5 +844,7 @@ def build_ops_overview(conn: sqlite3.Connection, cfg: dict[str, Any] | None = No
         "leads": leads_out[:160],
         "templates": list(REPLY_TEMPLATES.values()),
         "recommendedAvatarPersonaV2": RECOMMENDED_AVATAR_PERSONA_V2,
+        "commentApiAvailable": bool(ad and ad.supports("comments")),
+        "creatorCommentUrl": DOUYIN_CREATOR_COMMENT_URL,
         "lastSyncAt": last_sync,
     }

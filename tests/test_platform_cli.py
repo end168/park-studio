@@ -42,9 +42,14 @@ def test_transport_resolution_cli_first_and_cdp_fallback(monkeypatch) -> None:
     ad = platform_cli.get_adapter("douyin")
     assert ad is not None
 
-    # 1. 已授权 → 优先 official_cli；无 CLI 的平台（xhs）→ cdp
+    # 1. 已授权 → 通用/作品优先 official_cli；已下线的投稿/粉丝/评论按能力矩阵自动回退 cdp；无 CLI 平台（xhs）→ cdp
     monkeypatch.setattr(ad, "status", lambda: {"platform": "douyin", "cliName": "douyin-open-cli", "installed": True, "loggedIn": True, "ready": True, "openId": "open_123", "hint": "就绪"})
     assert platform_cli.resolve_transport("douyin", {"platformTransportMode": "cli_first"})["transport"] == "official_cli"
+    assert platform_cli.resolve_transport("douyin", {"platformTransportMode": "cli_first"}, capability="works")["transport"] == "official_cli"
+    assert platform_cli.resolve_transport("douyin", {"platformTransportMode": "cli_first"}, capability="avatar")["transport"] == "official_cli"
+    assert platform_cli.resolve_transport("douyin", {"platformTransportMode": "cli_first"}, capability="publish")["transport"] == "cdp"
+    assert platform_cli.resolve_transport("douyin", {"platformTransportMode": "cli_first"}, capability="followers")["transport"] == "cdp"
+    assert platform_cli.resolve_transport("douyin", {"platformTransportMode": "cli_first"}, capability="comments")["transport"] == "cdp"
     assert platform_cli.resolve_transport("xhs", {"platformTransportMode": "cli_first"})["transport"] == "cdp"
 
     # 2. 用户强制 cdp_only → 回退 cdp
@@ -61,6 +66,8 @@ def test_douyin_cli_prepare_commit_safety_gate_and_id_reuse(tmp_path: Path, monk
     conn, ep_id, vid, cov = _setup_episode(tmp_path, monkeypatch)
     ad = platform_cli.get_adapter("douyin")
     assert ad is not None
+    # 模拟支持 publish 能力的适配器，验证通用官方 CLI 投稿安全门禁与 ID 复用链路
+    monkeypatch.setattr(ad, "capabilities", {**ad.capabilities, "publish": True})
 
     monkeypatch.setattr(ad, "status", lambda: {
         "platform": "douyin",
@@ -129,6 +136,7 @@ def test_cli_first_followers_and_works_collection_without_chrome(tmp_path: Path,
     conn, _, _, _ = _setup_episode(tmp_path, monkeypatch)
     ad = platform_cli.get_adapter("douyin")
     assert ad is not None
+    monkeypatch.setattr(ad, "capabilities", {**ad.capabilities, "followers": True, "works": True})
     monkeypatch.setattr(ad, "status", lambda: {"platform": "douyin", "cliName": "douyin-open-cli", "installed": True, "loggedIn": True, "ready": True, "openId": "o1", "hint": "就绪"})
     monkeypatch.setattr(ad, "collect_followers", lambda: {"total": 10588, "source": "official_cli", "note": "实测"})
     monkeypatch.setattr(ad, "collect_works", lambda count=20: [

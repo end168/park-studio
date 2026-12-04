@@ -4,6 +4,7 @@ from __future__ import annotations
 from contextlib import asynccontextmanager
 import json
 import os
+import re
 import sqlite3
 from pathlib import Path
 from typing import Any
@@ -1131,6 +1132,39 @@ def create_app(db_file: Path | None = None, *, start_proactive: bool | None = No
         except Exception as exc:
             raise HTTPException(502, str(exc)) from exc
 
+    @app.post("/api/ops/comments/mark-replied")
+    def api_ops_comments_mark_replied(req: dict[str, Any]) -> dict[str, Any]:
+        work_id = str(req.get("workId") or "").strip()
+        comment_id = str(req.get("commentId") or "").strip()
+        text = str(req.get("text") or "").strip()
+        template_key = str(req.get("templateKey") or "custom").strip()
+        if not work_id or not comment_id:
+            raise HTTPException(400, "缺少 workId 或 commentId")
+        try:
+            return operations.mark_lead_replied(
+                conn,
+                work_id=work_id,
+                comment_id=comment_id,
+                text=text,
+                template_key=template_key,
+            )
+        except ValueError as exc:
+            raise HTTPException(400, str(exc)) from exc
+
+    @app.post("/api/ops/comments/open-creator")
+    async def api_ops_comments_open_creator() -> dict[str, Any]:
+        cfg = config.load_config()
+        url = operations.DOUYIN_CREATOR_COMMENT_URL
+        try:
+            st = cdp.ensure_chrome(cfg, foreground=True)
+            async with cdp.CDPClient(st["ws_url"], cmd_timeout=15.0) as client:
+                tid = await client.create_tab(url, active=True)
+                await client.send("Target.activateTarget", {"targetId": tid})
+            db.log_event(conn, "运营", "抖音", "打开创作者评论管理", url)
+            return {"ok": True, "url": url, "transport": "cdp"}
+        except Exception as exc:
+            raise HTTPException(502, f"打开专用 Chrome 失败：{exc}") from exc
+
     @app.post("/api/ops/comments/reclassify")
     def api_ops_comments_reclassify() -> dict[str, Any]:
         return operations.reclassify_leads(conn, config.load_config())
@@ -1187,12 +1221,20 @@ def create_app(db_file: Path | None = None, *, start_proactive: bool | None = No
         except KeyError as exc:
             raise HTTPException(404, str(exc)) from exc
 
+    def _cached_douyin_nickname() -> str:
+        row = conn.execute("SELECT detail FROM platform_status WHERE platform='douyin'").fetchone()
+        detail = str(row["detail"] or "") if row else ""
+        m = re.search(r"已登录[（(]([^·）)]+)", detail)
+        if m:
+            return m.group(1).strip()
+        return ""
+
     @app.get("/api/ops/avatar")
     def api_ops_avatar() -> dict[str, Any]:
         ad = platform_cli.get_adapter("douyin")
         if not ad:
             return {"ok": False, "ready": False, "exists": False, "scenes": [], "hint": "未注册抖音适配器", "recommendedPersonaV2": operations.RECOMMENDED_AVATAR_PERSONA_V2}
-        return {**ad.avatar_status(), "recommendedPersonaV2": operations.RECOMMENDED_AVATAR_PERSONA_V2}
+        return {**ad.avatar_status(fallback_nickname=_cached_douyin_nickname()), "recommendedPersonaV2": operations.RECOMMENDED_AVATAR_PERSONA_V2}
 
     @app.post("/api/ops/avatar/scene")
     def api_ops_avatar_scene(req: dict[str, Any]) -> dict[str, Any]:
@@ -1207,7 +1249,7 @@ def create_app(db_file: Path | None = None, *, start_proactive: bool | None = No
             if not res.get("ok"):
                 raise HTTPException(502, res.get("error") or "切换场景失败")
             db.log_event(conn, "运营", "抖音 AI 分身", "开通场景" if enable else "关闭场景", scene)
-            return {"ok": True, "result": res, "avatar": ad.avatar_status()}
+            return {"ok": True, "result": res, "avatar": ad.avatar_status(fallback_nickname=_cached_douyin_nickname())}
         except ValueError as exc:
             raise HTTPException(400, str(exc)) from exc
 
@@ -1223,7 +1265,7 @@ def create_app(db_file: Path | None = None, *, start_proactive: bool | None = No
             if not res.get("ok"):
                 raise HTTPException(502, res.get("error") or "更新人设失败")
             db.log_event(conn, "运营", "抖音 AI 分身", "更新在线人设", profile[:30])
-            return {"ok": True, "result": res, "avatar": ad.avatar_status()}
+            return {"ok": True, "result": res, "avatar": ad.avatar_status(fallback_nickname=_cached_douyin_nickname())}
         except ValueError as exc:
             raise HTTPException(400, str(exc)) from exc
 

@@ -1015,8 +1015,8 @@ async def fill_platform(
     def _fail_login(msg: str) -> dict[str, Any]:
         return _persist_terminal("failed", msg, cp_stage="blocked_login")
 
-    # 0.5 统一官方 CLI 优先通道：凡已接入且授权就绪的平台（如抖音 douyin-open-cli），优先走官方方案预检，免开 Chrome！
-    tr = platform_cli.resolve_transport(pid, cfg)
+    # 0.5 统一官方 CLI 优先通道：仅当该平台官方 CLI 支持投稿且授权就绪时走官方通道；否则无缝回退 Chrome CDP！
+    tr = platform_cli.resolve_transport(pid, cfg, capability="publish")
     if tr["transport"] == "official_cli" and shared_client is None:
         ad = platform_cli.get_adapter(pid)
         if ad is not None:
@@ -1475,7 +1475,7 @@ async def fill_platforms_batch(
     if platform_runner is not None:
         await asyncio.gather(*(_run_one(pid, None) for pid in targets))
     else:
-        cli_targets = [pid for pid in targets if platform_cli.resolve_transport(pid, cfg)["transport"] == "official_cli"]
+        cli_targets = [pid for pid in targets if platform_cli.resolve_transport(pid, cfg, capability="publish")["transport"] == "official_cli"]
         cdp_targets = [pid for pid in targets if pid not in cli_targets]
         if cdp_targets:
             st = cdp.ensure_chrome(cfg, foreground=True)
@@ -1530,7 +1530,7 @@ def commit_cli_publish(
     ad = platform_cli.get_adapter(pid)
     if not ad:
         raise ValueError(f"{pid} 暂未接入官方 CLI 适配器，请走 Chrome CDP 发布")
-    tr = platform_cli.resolve_transport(pid, cfg)
+    tr = platform_cli.resolve_transport(pid, cfg, capability="publish")
     if tr["transport"] != "official_cli":
         raise ValueError(f"{pid} 官方 CLI 当前不可用：{tr.get('reason')}")
 

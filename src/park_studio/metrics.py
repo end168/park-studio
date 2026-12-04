@@ -815,7 +815,7 @@ async def collect_all_works(
     #    - 若 Chrome 未运行，也不强制拉起 Chrome，直接保留 CLI 互动同步成果。
     cli_enriched_pids: set[str] = set()
     for pid in wanted:
-        tr = platform_cli.resolve_transport(pid, cfg)
+        tr = platform_cli.resolve_transport(pid, cfg, capability="works")
         if tr["transport"] == "official_cli":
             ad = platform_cli.get_adapter(pid)
             cli_rows = ad.collect_works(count=30) if ad else None

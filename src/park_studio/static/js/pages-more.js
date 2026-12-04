@@ -1379,6 +1379,8 @@
     const tplStats = ov.templateStats || [];
     const templates = ov.templates || [];
     const dyReady = !!PS.S.cliAdapters?.douyin?.ready;
+    const commentApiOk = !!ov.commentApiAvailable;
+    const creatorCommentUrl = ov.creatorCommentUrl || 'https://creator.douyin.com/creator-micro/interactive/comment';
 
     const filteredLeads = leads.filter(l => {
       if (opsCluster) {
@@ -1412,18 +1414,25 @@
         </div>
         <div class="acts">
           <a class="btn" href="#ops-avatar">${PS.icon('spark', 'sm')}AI 分身控制台</a>
-          <button class="btn primary" id="btnSyncComments">${PS.icon('check', 'sm')}扫描抖音评论</button>
+          ${commentApiOk
+            ? `<button class="btn primary" id="btnSyncComments">${PS.icon('check', 'sm')}扫描抖音评论</button>`
+            : `<button class="btn primary" id="btnOpenCreatorComment">${PS.icon('check', 'sm')}打开抖音评论管理 ↗</button>`}
         </div>
       </div>
 
-      ${!dyReady ? `<div class="ps-err-banner warn" style="padding:10px 14px">
+      ${!commentApiOk ? `<div class="card" style="padding:10px 14px;border-left:3px solid var(--accent)">
+        <div class="row" style="gap:8px;flex-wrap:wrap">
+          <b style="font-size:13px">抖音官方 CLI（v1.0.11）已下线评论读写接口</b>
+          <span class="sub">现有 ${f.scannedComments || 0} 条评论情报与话术库完整保留 · 点击每条右侧「复制回复」后在专用 Chrome 的抖音评论管理页粘贴，再点「已回」即可继续闭环复盘。</span>
+        </div>
+      </div>` : (!dyReady ? `<div class="ps-err-banner warn" style="padding:10px 14px">
         <div class="row" style="gap:8px;flex-wrap:wrap">
           <b style="font-size:13px">抖音官方 CLI 尚未授权</b>
           <span class="sub">连接后即可 1 秒扫描作品评论、筛选高意向潜客并在确认后合规回评。</span>
           <span class="grow"></span>
           <a class="btn primary s" href="#settings">去系统页扫码连接 ›</a>
         </div>
-      </div>` : ''}
+      </div>` : '')}
 
       <section class="kpi-row" style="grid-template-columns:repeat(4,minmax(0,1fr))">
         <div class="kpi-card">
@@ -1556,7 +1565,7 @@
               <button class="${opsFilter === 'done' ? 'on' : ''}" data-of="done">已回复</button>
               <button class="${opsFilter === 'all' ? 'on' : ''}" data-of="all">全部 (${leads.length})</button>
             </div>
-            ${pendingInView.length ? `<button class="btn primary s" id="btnBatchReply" ${!dyReady ? 'disabled' : ''}>⚡ 一键自动回复 (${Math.min(pendingInView.length, 40)})</button>` : ''}
+            ${(commentApiOk && pendingInView.length) ? `<button class="btn primary s" id="btnBatchReply" ${!dyReady ? 'disabled' : ''}>⚡ 一键自动回复 (${Math.min(pendingInView.length, 40)})</button>` : ''}
           </div>
         </div>
 
@@ -1590,7 +1599,12 @@
                       </div>
                       <textarea rows="2" data-lead-draft="${idx}" data-active-tpl="${PS.esc(curKey)}" style="width:100%;border:0;outline:0;background:transparent;padding:0;resize:vertical;font-size:13px;line-height:1.5;color:var(--ink)">${PS.esc(l.draftReply)}</textarea>
                     </div>
-                    <button class="btn primary s" data-send-reply="${idx}" ${!dyReady ? 'disabled' : ''} style="align-self:flex-end;height:36px;padding:0 14px">发送</button>
+                    ${commentApiOk
+                      ? `<button class="btn primary s" data-send-reply="${idx}" ${!dyReady ? 'disabled' : ''} style="align-self:flex-end;height:36px;padding:0 14px">发送</button>`
+                      : `<div class="row" style="gap:6px;align-self:flex-end">
+                          <button class="btn primary s" data-copy-reply="${idx}" style="height:36px;padding:0 12px" title="合规校验并复制到剪贴板">复制回复</button>
+                          <button class="btn s" data-mark-replied="${idx}" style="height:36px;padding:0 10px" title="已在抖音评论页粘贴后点此记入统计">✓ 已回</button>
+                        </div>`}
                   </div>
                 `}
               </div>`;
@@ -1646,6 +1660,20 @@
       }
     });
 
+    main.querySelector('#btnOpenCreatorComment')?.addEventListener('click', async e => {
+      const btn = e.currentTarget;
+      btn.disabled = true; btn.textContent = '正在专用 Chrome 打开…';
+      try {
+        await PS.api('POST', '/api/ops/comments/open-creator', {});
+        PS.toast('已在专用 Chrome 打开抖音创作者中心评论管理页 ✓', 'good');
+      } catch (err) {
+        window.open(creatorCommentUrl, '_blank', 'noopener');
+        PS.toast('已尝试在浏览器打开抖音评论管理页', 'warn');
+      } finally {
+        btn.disabled = false; btn.textContent = '打开抖音评论管理 ↗';
+      }
+    });
+
     main.querySelector('#btnSyncComments')?.addEventListener('click', async () => {
       const btn = main.querySelector('#btnSyncComments');
       btn.disabled = true; btn.textContent = '扫描中…';
@@ -1691,6 +1719,51 @@
       const chk = checkDraftSafe(ta.value);
       tip.hidden = chk.safe;
       tip.textContent = chk.safe ? '' : `⚠ ${chk.warns.join('；')}`;
+    });
+
+    main.querySelectorAll('[data-copy-reply]').forEach(b => b.onclick = async () => {
+      const idx = +b.dataset.copyReply;
+      const lead = filteredLeads[idx];
+      const ta = main.querySelector(`[data-lead-draft="${idx}"]`);
+      const text = (ta?.value || '').trim();
+      const chk = checkDraftSafe(text);
+      if (!text) return PS.toast('回复内容不能为空', 'warn');
+      if (!chk.safe) return PS.toast(`合规拦截：${chk.warns.join('；')}`, 'warn');
+      try {
+        await navigator.clipboard.writeText(text);
+      } catch {
+        ta?.select();
+        document.execCommand('copy');
+      }
+      b.textContent = '已复制 ✓';
+      PS.toast(`已复制给 @${lead.authorName} 的合规回复，粘贴到抖音评论页后点「✓ 已回」`, 'good');
+      setTimeout(() => { b.textContent = '复制回复'; }, 2200);
+    });
+
+    main.querySelectorAll('[data-mark-replied]').forEach(b => b.onclick = async () => {
+      const idx = +b.dataset.markReplied;
+      const lead = filteredLeads[idx];
+      const ta = main.querySelector(`[data-lead-draft="${idx}"]`);
+      const text = (ta?.value || '').trim();
+      const chk = checkDraftSafe(text);
+      if (!text) return PS.toast('回复内容不能为空', 'warn');
+      if (!chk.safe) return PS.toast(`合规拦截：${chk.warns.join('；')}`, 'warn');
+      b.disabled = true; b.textContent = '记录中…';
+      try {
+        const res = await PS.api('POST', '/api/ops/comments/mark-replied', {
+          workId: lead.workId,
+          commentId: lead.commentId,
+          text,
+          templateKey: ta?.dataset?.activeTpl || 'custom',
+        });
+        if (res.overview) PS.S.opsOverview = res.overview;
+        PS.save();
+        PS.toast(`已记为回复 @${lead.authorName} ✓`, 'good');
+        PS.pages.ops();
+      } catch (err) {
+        b.disabled = false; b.textContent = '✓ 已回';
+        PS.toast(err.message || '记录失败', 'warn');
+      }
     });
 
     main.querySelectorAll('[data-send-reply]').forEach(b => b.onclick = async () => {
@@ -1859,7 +1932,7 @@
               </div>
               <textarea id="avProfileIn" rows="8" placeholder="等待官方按历史视频生成人设，或直接输入你的分身介绍与回复口径…">${PS.esc(av.profile || '')}</textarea>
               <div class="row">
-                <span class="sub" style="font-size:12px">仅作用于「官方托管」场景，修改后需通过抖音内容审核</span>
+                <span class="sub" style="font-size:12px">${av.profile ? '✓ 线上已生效（随时可编辑覆盖，无需锁定）' : '仅作用于「官方托管」场景，修改后需通过抖音内容审核'}</span>
                 <span class="grow"></span>
                 <button class="btn primary s" id="btnAvSaveProfile" ${!av.ready ? 'disabled' : ''}>保存并提交审核</button>
               </div>
@@ -1886,14 +1959,15 @@
         const sc = b.dataset.avToggle;
         const en = b.dataset.avEn === '1';
         if (!confirm(`确认${en ? '开通（官方托管）' : '关闭'}「${b.closest('.row').querySelector('b').textContent}」场景吗？`)) return;
-        b.disabled = true;
+        const origText = b.textContent;
+        b.disabled = true; b.textContent = en ? '开通中…' : '关闭中…';
         try {
           const res = await PS.api('POST', '/api/ops/avatar/scene', { scene: sc, enable: en, confirmed: true });
           cachedAvatar = res.avatar || null;
           PS.toast(`场景已${en ? '开通' : '关闭'} ✓`, 'good');
           renderView(cachedAvatar);
         } catch (err) {
-          b.disabled = false;
+          b.disabled = false; b.textContent = origText;
           PS.toast(err.message || '切换失败（若分身刚创建，请等待人设生成完成后再试）', 'warn');
         }
       });
@@ -1904,16 +1978,21 @@
           PS.toast('已填入「3 阶转化承接版」人设，核对微调后点「保存并提交审核」即可生效', 'good');
         }
       });
-      main.querySelector('#btnAvSaveProfile')?.addEventListener('click', async () => {
+      main.querySelector('#btnAvSaveProfile')?.addEventListener('click', async e => {
+        const btn = e.currentTarget;
         const profile = (main.querySelector('#avProfileIn')?.value || '').trim();
         if (!profile) return PS.toast('人设内容不能为空', 'warn');
         if (!confirm('确认更新官方托管分身的在线人设？')) return;
+        btn.disabled = true; btn.textContent = '提交审核中…';
         try {
           const res = await PS.api('POST', '/api/ops/avatar/profile', { profile, confirmed: true });
           cachedAvatar = res.avatar || null;
-          PS.toast('分身人设已提交更新 ✓', 'good');
+          PS.toast('分身人设已保存并在抖音线上生效 ✓', 'good');
           renderView(cachedAvatar);
-        } catch (err) { PS.toast(err.message || '更新失败', 'warn'); }
+        } catch (err) {
+          btn.disabled = false; btn.textContent = '保存并提交审核';
+          PS.toast(err.message || '更新失败', 'warn');
+        }
       });
     };
 

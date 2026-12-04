@@ -670,9 +670,9 @@ async def check_platforms(
     checked_hm = _now_hm()
     ts = db.now_iso()
 
-    # 1. 有官方 CLI 且已授权的平台优先走官方通道（无需启动 Chrome / 无需 Cookie）
+    # 1. 有官方 CLI 且支持对应能力的平台优先走官方通道（抖音 v1.0.11 已下线投稿/粉丝接口，自动走 Chrome CDP 体检）
     for pid in ids:
-        tr = platform_cli.resolve_transport(pid, cfg)
+        tr = platform_cli.resolve_transport(pid, cfg, capability="publish")
         if tr["transport"] == "official_cli":
             res = {
                 "state": "ok",
@@ -736,9 +736,9 @@ async def collect_followers(
     now_str = _now_hm()
     cdp_ids: list[str] = []
 
-    # 1. 有官方 CLI 且已授权的平台优先走官方 CLI 采粉丝数；失败则自动落入 cdp_ids 回退
+    # 1. 有官方 CLI 且支持粉丝采数的平台优先走官方 CLI；不支持或失败则自动落入 cdp_ids 回退 Chrome CDP
     for pid in ids:
-        tr = platform_cli.resolve_transport(pid, cfg)
+        tr = platform_cli.resolve_transport(pid, cfg, capability="followers")
         if tr["transport"] == "official_cli":
             ad = platform_cli.get_adapter(pid)
             reading = ad.collect_followers() if ad else None

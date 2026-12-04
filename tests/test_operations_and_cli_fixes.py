@@ -125,6 +125,13 @@ def test_operations_end_to_end_closed_loop_api(tmp_path: Path, monkeypatch) -> N
 
     ad = platform_cli.get_adapter("douyin")
     assert ad is not None
+    # 验证 v1.0.11 下默认评论接口已标记下线并可安全走手动登记闭环
+    assert ad.supports("comments") is False
+    r_ret = client.post("/api/ops/comments/sync", json={"limitWorks": 5})
+    assert r_ret.status_code == 200 and r_ret.json()["ok"] is False and r_ret.json().get("retired") is True
+
+    # 模拟支持评论接口的适配器，验证完整扫描与合规回复链路
+    monkeypatch.setattr(ad, "capabilities", {**ad.capabilities, "comments": True})
     monkeypatch.setattr(ad, "status", lambda use_cache=True: {"platform": "douyin", "installed": True, "loggedIn": True, "ready": True, "openId": "o1", "hint": "就绪"})
     monkeypatch.setattr(ad, "list_comments", lambda vid, page_size=30, cursor=0: {
         "ok": True,
@@ -246,3 +253,16 @@ def test_comment_intelligence_reclassify_and_batch_reply(tmp_path: Path, monkeyp
     assert b["sent"] == 1
     assert b["skipped"] == 1
     assert sent_log == ["c10"]
+
+    # 4. 手动复制粘贴后登记已回复（含合规拦截 + L3 状态更新）
+    r_mr_bad = client.post("/api/ops/comments/mark-replied", json={"workId": "999", "commentId": "c11", "text": "加微信发你"})
+    assert r_mr_bad.status_code == 400
+    r_mr_ok = client.post("/api/ops/comments/mark-replied", json={
+        "workId": "999",
+        "commentId": "c11",
+        "text": "卡点往往在先锁定谁愿意为结果付钱，点我头像私信发我一句话现状。",
+        "templateKey": "pain_probe",
+    })
+    assert r_mr_ok.status_code == 200
+    assert r_mr_ok.json()["ok"] is True
+    assert r_mr_ok.json()["overview"]["commentApiAvailable"] is False
