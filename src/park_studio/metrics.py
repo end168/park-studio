@@ -14,7 +14,7 @@ from datetime import datetime, timedelta, timezone
 from statistics import median
 from typing import Any
 
-from . import cdp, config, db, platforms
+from . import cdp, config, db, platform_cli, platforms
 
 CN = timezone(timedelta(hours=8))
 
@@ -776,11 +776,8 @@ async def collect_all_works(
     cfg: dict[str, Any] | None = None,
     target_platforms: list[str] | None = None,
 ) -> dict[str, Any]:
-    """通过专用 Chrome CDP 依次采集各已启用平台的真实已发作品与播放/互动数据，记录精确状态与报错原因。"""
+    """优先使用已授权的平台官方 CLI 采集作品数据，未就绪平台自动回退专用 Chrome CDP。"""
     cfg = cfg or config.load_config()
-    st = cdp.chrome_status(cfg)
-    if not st["online"]:
-        st = cdp.ensure_chrome(cfg, foreground=False)
 
     ps_rows = {
         r["platform"]: {"state": r["state"], "disabled": bool(r["disabled"])}
@@ -803,40 +800,68 @@ async def collect_all_works(
             per_plat[pid] = {"ok": False, "status": "unsupported", "count": 0, "error": note}
 
     wanted = [p for p in enabled_all if p in COLLECTORS]
+    cdp_wanted: list[str] = []
 
-    async with cdp.CDPClient(st["ws_url"], cmd_timeout=18.0) as client:
-        for pid in wanted:
-            pname = platforms.PLATFORM_SPECS[pid]["name"]
-            try:
-                rows = await COLLECTORS[pid](client)
-                n = upsert_works(conn, rows)
+    # 1. 有官方 CLI 且已授权的平台优先走官方 CLI 采集作品列表；无 CLI 或返回空时平滑回退 Chrome CDP
+    for pid in wanted:
+        tr = platform_cli.resolve_transport(pid, cfg)
+        if tr["transport"] == "official_cli":
+            ad = platform_cli.get_adapter(pid)
+            cli_rows = ad.collect_works(count=30) if ad else None
+            if cli_rows:
+                norm_rows = []
+                for item in cli_rows:
+                    raw_pub = item.get("published_at") or ""
+                    pub_day = _ts_to_day(int(raw_pub)) if str(raw_pub).isdigit() else str(raw_pub)[:10]
+                    norm_rows.append({**item, "platform": pid, "published_at": pub_day})
+                n = upsert_works(conn, norm_rows)
                 total_saved += n
-                tot_v = sum(int(r.get("views") or 0) for r in rows)
+                tot_v = sum(int(r.get("views") or 0) for r in norm_rows)
                 if n > 0:
+                    pname = platforms.PLATFORM_SPECS[pid]["name"]
                     db.record_sync_state(conn, pid, "works", "ok", count=n, error_msg="", at_str=now_str)
-                    per_plat[pid] = {"ok": True, "status": "ok", "count": n, "views": tot_v, "updatedAt": now_str}
-                    db.log_event(conn, "采流量", pname, "采集作品流量", f"实测 {n} 条作品 · 累计 {tot_v:,} 播放")
-                else:
-                    # 区分“未登录”与“已登录但未读到作品（可能是页面改版或确实未发布）”
-                    pstate = (ps_rows.get(pid) or {}).get("state", "warn")
-                    if pstate != "ok":
-                        reason = f"{pname} 尚未登录或登录态过期，请先去「系统」点登录"
-                        db.record_sync_state(conn, pid, "works", "not_logged_in", count=0, error_msg=reason, at_str=now_str)
-                        per_plat[pid] = {"ok": False, "status": "not_logged_in", "count": 0, "error": reason}
-                        errors.append({"platform": pid, "name": pname, "kind": "works", "status": "not_logged_in", "error": reason})
-                        db.log_event(conn, "采流量", pname, "采集作品流量", "未登录（跳过）")
+                    per_plat[pid] = {"ok": True, "status": "ok", "transport": "official_cli", "count": n, "views": tot_v, "updatedAt": now_str}
+                    db.log_event(conn, "采流量", pname, "官方 CLI 采集作品", f"实测 {n} 条作品 · 累计 {tot_v:,} 播放")
+                    continue
+        cdp_wanted.append(pid)
+
+    # 2. 其余平台（或 CLI 暂未返回数据的平台）自动回退专用 Chrome CDP
+    if cdp_wanted:
+        st = cdp.chrome_status(cfg)
+        if not st["online"]:
+            st = cdp.ensure_chrome(cfg, foreground=False)
+        async with cdp.CDPClient(st["ws_url"], cmd_timeout=18.0) as client:
+            for pid in cdp_wanted:
+                pname = platforms.PLATFORM_SPECS[pid]["name"]
+                try:
+                    rows = await COLLECTORS[pid](client)
+                    n = upsert_works(conn, rows)
+                    total_saved += n
+                    tot_v = sum(int(r.get("views") or 0) for r in rows)
+                    if n > 0:
+                        db.record_sync_state(conn, pid, "works", "ok", count=n, error_msg="", at_str=now_str)
+                        per_plat[pid] = {"ok": True, "status": "ok", "transport": "cdp", "count": n, "views": tot_v, "updatedAt": now_str}
+                        db.log_event(conn, "采流量", pname, "采集作品流量", f"实测 {n} 条作品 · 累计 {tot_v:,} 播放")
                     else:
-                        reason = f"{pname} 已登录但本次未解析到作品（可能暂无作品或页面结构已改版）"
-                        db.record_sync_state(conn, pid, "works", "error", count=0, error_msg=reason, at_str=now_str)
-                        per_plat[pid] = {"ok": False, "status": "error", "count": 0, "error": reason}
-                        errors.append({"platform": pid, "name": pname, "kind": "works", "status": "error", "error": reason})
-                        db.log_event(conn, "采流量", pname, "采集作品流量", "未解析到作品（可能改版）")
-            except Exception as exc:
-                err_txt = f"{pname} 采集异常：{str(exc)[:140]}"
-                db.record_sync_state(conn, pid, "works", "error", count=0, error_msg=err_txt, at_str=now_str)
-                per_plat[pid] = {"ok": False, "status": "error", "count": 0, "error": err_txt}
-                errors.append({"platform": pid, "name": pname, "kind": "works", "status": "error", "error": err_txt})
-                db.log_event(conn, "采流量", pname, "采集作品流量", f"采集异常：{str(exc)[:50]}")
+                        pstate = (ps_rows.get(pid) or {}).get("state", "warn")
+                        if pstate != "ok":
+                            reason = f"{pname} 尚未登录或登录态过期，请先去「系统」点登录"
+                            db.record_sync_state(conn, pid, "works", "not_logged_in", count=0, error_msg=reason, at_str=now_str)
+                            per_plat[pid] = {"ok": False, "status": "not_logged_in", "transport": "cdp", "count": 0, "error": reason}
+                            errors.append({"platform": pid, "name": pname, "kind": "works", "status": "not_logged_in", "error": reason})
+                            db.log_event(conn, "采流量", pname, "采集作品流量", "未登录（跳过）")
+                        else:
+                            reason = f"{pname} 已登录但本次未解析到作品（可能暂无作品或页面结构已改版）"
+                            db.record_sync_state(conn, pid, "works", "error", count=0, error_msg=reason, at_str=now_str)
+                            per_plat[pid] = {"ok": False, "status": "error", "transport": "cdp", "count": 0, "error": reason}
+                            errors.append({"platform": pid, "name": pname, "kind": "works", "status": "error", "error": reason})
+                            db.log_event(conn, "采流量", pname, "采集作品流量", "未解析到作品（可能改版）")
+                except Exception as exc:
+                    err_txt = f"{pname} 采集异常：{str(exc)[:140]}"
+                    db.record_sync_state(conn, pid, "works", "error", count=0, error_msg=err_txt, at_str=now_str)
+                    per_plat[pid] = {"ok": False, "status": "error", "transport": "cdp", "count": 0, "error": err_txt}
+                    errors.append({"platform": pid, "name": pname, "kind": "works", "status": "error", "error": err_txt})
+                    db.log_event(conn, "采流量", pname, "采集作品流量", f"采集异常：{str(exc)[:50]}")
 
     conn.execute("INSERT OR REPLACE INTO kv(k, v) VALUES ('last_metrics_at', ?)", (now_str,))
     conn.commit()

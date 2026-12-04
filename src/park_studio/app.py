@@ -13,7 +13,7 @@ from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
-from . import ai, benchmarks, cdp, config, covers, cutter, daemon, dailies, db, deps, editroom, events, materials, metrics, mcp_server, platforms, proactive, projects, publisher, studiopos, vault, workflow
+from . import ai, benchmarks, cdp, config, covers, cutter, daemon, dailies, db, deps, editroom, events, materials, metrics, mcp_server, platform_cli, platforms, proactive, projects, publisher, studiopos, vault, workflow
 
 STATIC_DIR = Path(__file__).resolve().parent / "static"
 
@@ -331,6 +331,12 @@ class PublishBatchReq(BaseModel):
     max_concurrent: int = 5
 
 
+class CommitCliPublishReq(BaseModel):
+    platform: str
+    confirmed: bool = False
+    private_status: int = 0
+
+
 class WorkflowClearReq(BaseModel):
     action: str = "done"
 
@@ -542,6 +548,7 @@ def create_app(db_file: Path | None = None, *, start_proactive: bool | None = No
             "workflows": workflow.list_workflows(),
             "inbox": proactive.list_inbox(conn, include_done=False),
             "proactive": proactive.get_proactive_status(conn, cfg),
+            "cliAdapters": platform_cli.list_adapters_status(cfg),
         }
 
     def _build_lifecycle(cfg: dict[str, Any] | None = None) -> list[dict[str, Any]]:
@@ -1026,6 +1033,41 @@ def create_app(db_file: Path | None = None, *, start_proactive: bool | None = No
     def api_proactive_status() -> dict[str, Any]:
         cfg = config.load_config()
         return {"ok": True, **proactive.get_proactive_status(conn, cfg)}
+
+    @app.get("/api/cli-adapters")
+    def api_cli_adapters() -> dict[str, Any]:
+        cfg = config.load_config()
+        return {
+            "ok": True,
+            "mode": str(cfg.get("platformTransportMode") or "cli_first"),
+            "adapters": platform_cli.list_adapters_status(cfg),
+            "transports": {pid: platform_cli.resolve_transport(pid, cfg) for pid in platforms.PLAT_ORDER},
+        }
+
+    @app.post("/api/cli-adapters/{pid}/login-begin")
+    def api_cli_login_begin(pid: str) -> dict[str, Any]:
+        ad = platform_cli.get_adapter(pid)
+        if not ad:
+            raise HTTPException(404, f"平台 {pid} 尚未接入官方 CLI 适配器")
+        try:
+            res = ad.login_begin()
+        except Exception as exc:
+            raise HTTPException(502, str(exc)) from exc
+        db.log_event(conn, "认证", pid, "官方 CLI 发起扫码登录", res.get("qrImagePath") or ("已复用登录态" if res.get("alreadyLoggedIn") else ""))
+        return res
+
+    @app.post("/api/cli-adapters/{pid}/login-complete")
+    def api_cli_login_complete(pid: str) -> dict[str, Any]:
+        ad = platform_cli.get_adapter(pid)
+        if not ad:
+            raise HTTPException(404, f"平台 {pid} 尚未接入官方 CLI 适配器")
+        try:
+            res = ad.login_complete()
+        except Exception as exc:
+            raise HTTPException(502, str(exc)) from exc
+        if res.get("loggedIn"):
+            db.log_event(conn, "认证", pid, "官方 CLI 登录成功", res.get("openId") or "已授权")
+        return {**res, "adapters": platform_cli.list_adapters_status(config.load_config())}
 
     @app.post("/api/proactive/scan")
     def api_proactive_scan(req: ProactiveScanReq | None = None) -> dict[str, Any]:
@@ -2567,6 +2609,24 @@ def create_app(db_file: Path | None = None, *, start_proactive: bool | None = No
             raise HTTPException(404, "期次不存在")
         publisher.clear_publish_checkpoints(int(ep["episode"]), platform)
         return {"ok": True, "checkpoints": publisher.load_publish_checkpoints(int(ep["episode"]))}
+
+    @app.post("/api/publish/{episode_id}/commit-cli")
+    def api_publish_commit_cli(episode_id: int, req: CommitCliPublishReq) -> dict[str, Any]:
+        cfg = config.load_config()
+        try:
+            res = publisher.commit_cli_publish(
+                conn,
+                episode_id,
+                req.platform,
+                confirmed=req.confirmed,
+                private_status=req.private_status,
+                cfg=cfg,
+            )
+        except ValueError as exc:
+            raise HTTPException(400, str(exc)) from exc
+        except Exception as exc:
+            raise HTTPException(502, str(exc)) from exc
+        return {**res, "episodes": publisher.list_episodes(conn), "daemonLogs": _recent_logs()}
 
     @app.post("/api/publish/{episode_id}/sync")
     async def api_publish_sync(episode_id: int, req: PublishPlatformReq) -> dict[str, Any]:

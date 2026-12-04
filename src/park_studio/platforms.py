@@ -22,7 +22,7 @@ from typing import Any
 
 import httpx
 
-from . import cdp, config, db
+from . import cdp, config, db, platform_cli
 
 PLAT_ORDER = (
     "douyin", "xhs", "bilibili", "channels", "youtube", "x", "wechat",
@@ -657,10 +657,6 @@ async def check_platforms(
     cfg: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     cfg = cfg or config.load_config()
-    st = cdp.chrome_status(cfg)
-    if not st["online"]:
-        st = cdp.ensure_chrome(cfg, foreground=False)
-
     disabled_set = {
         r["platform"] for r in conn.execute("SELECT platform FROM platform_status WHERE disabled=1").fetchall()
     }
@@ -670,11 +666,19 @@ async def check_platforms(
     ]
 
     results: dict[str, Any] = {}
+    cdp_ids: list[str] = []
     checked_hm = _now_hm()
     ts = db.now_iso()
-    async with cdp.CDPClient(st["ws_url"]) as client:
-        for pid in ids:
-            res = await _probe_one(client, pid)
+
+    # 1. 有官方 CLI 且已授权的平台优先走官方通道（无需启动 Chrome / 无需 Cookie）
+    for pid in ids:
+        tr = platform_cli.resolve_transport(pid, cfg)
+        if tr["transport"] == "official_cli":
+            res = {
+                "state": "ok",
+                "detail": f"官方 CLI（{tr.get('cliName', '')}）已授权（优先通道，免 Cookie）",
+                "transport": "official_cli",
+            }
             results[pid] = res
             conn.execute(
                 """INSERT INTO platform_status(platform, state, detail, disabled, checked_at, updated_at)
@@ -684,8 +688,30 @@ async def check_platforms(
                 (pid, res["state"], res["detail"], checked_hm, ts),
             )
             conn.commit()
-            icon = "✓" if res["state"] == "ok" else "!"
-            db.log_event(conn, "体检", PLATFORM_SPECS[pid]["name"], "登录态体检", f"{icon} {res['detail']}")
+            db.log_event(conn, "体检", PLATFORM_SPECS[pid]["name"], "官方 CLI 体检", f"✓ {res['detail']}")
+        else:
+            cdp_ids.append(pid)
+
+    # 2. 其余平台平滑回退本机专用 Chrome CDP 体检
+    if cdp_ids:
+        st = cdp.chrome_status(cfg)
+        if not st["online"]:
+            st = cdp.ensure_chrome(cfg, foreground=False)
+        async with cdp.CDPClient(st["ws_url"]) as client:
+            for pid in cdp_ids:
+                res = await _probe_one(client, pid)
+                res["transport"] = "cdp"
+                results[pid] = res
+                conn.execute(
+                    """INSERT INTO platform_status(platform, state, detail, disabled, checked_at, updated_at)
+                       VALUES (?,?,?,0,?,?)
+                       ON CONFLICT(platform) DO UPDATE SET
+                         state=excluded.state, detail=excluded.detail, checked_at=excluded.checked_at, updated_at=excluded.updated_at""",
+                    (pid, res["state"], res["detail"], checked_hm, ts),
+                )
+                conn.commit()
+                icon = "✓" if res["state"] == "ok" else "!"
+                db.log_event(conn, "体检", PLATFORM_SPECS[pid]["name"], "登录态体检", f"{icon} {res['detail']}")
 
     return {"ok": True, "results": results, "checked_at": checked_hm, "chrome": cdp.chrome_status(cfg)}
 
@@ -696,10 +722,6 @@ async def collect_followers(
     cfg: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     cfg = cfg or config.load_config()
-    st = cdp.chrome_status(cfg)
-    if not st["online"]:
-        st = cdp.ensure_chrome(cfg, foreground=False)
-
     disabled_set = {
         r["platform"] for r in conn.execute("SELECT platform FROM platform_status WHERE disabled=1").fetchall()
     }
@@ -712,30 +734,60 @@ async def collect_followers(
     errors: list[dict[str, str]] = []
     ok_count = 0
     now_str = _now_hm()
-    async with cdp.CDPClient(st["ws_url"]) as client:
-        for pid in ids:
-            pname = PLATFORM_SPECS[pid]["name"]
-            res = await _collect_follower_one(client, pid)
-            status = res.get("status", "error")
-            reading = res.get("reading")
-            err_msg = res.get("error") or ""
-            if status != "ok" or not reading:
-                db.record_sync_state(conn, pid, "followers", status, count=0, error_msg=err_msg, at_str=now_str)
-                out[pid] = {"ok": False, "status": status, "reason": err_msg or "采集失败"}
-                errors.append({"platform": pid, "name": pname, "kind": "followers", "status": status, "error": err_msg})
-                db.log_event(conn, "采数", pname, "采集粉丝数", f"{'未登录' if status == 'not_logged_in' else '失败'}：{err_msg[:60]}")
+    cdp_ids: list[str] = []
+
+    # 1. 有官方 CLI 且已授权的平台优先走官方 CLI 采粉丝数；失败则自动落入 cdp_ids 回退
+    for pid in ids:
+        tr = platform_cli.resolve_transport(pid, cfg)
+        if tr["transport"] == "official_cli":
+            ad = platform_cli.get_adapter(pid)
+            reading = ad.collect_followers() if ad else None
+            if reading and isinstance(reading.get("total"), int):
+                pname = PLATFORM_SPECS[pid]["name"]
+                backfilled = save_follower_reading(conn, pid, reading)
+                db.record_sync_state(conn, pid, "followers", "ok", count=int(reading["total"]), error_msg="", at_str=now_str)
+                out[pid] = {
+                    "ok": True,
+                    "status": "ok",
+                    "transport": "official_cli",
+                    "total": reading["total"],
+                    "backfilled": backfilled,
+                    "updatedAt": now_str,
+                }
+                ok_count += 1
+                db.log_event(conn, "采数", pname, "官方 CLI 采集粉丝数", f"实测 {reading['total']:,} 粉")
                 continue
-            backfilled = save_follower_reading(conn, pid, reading)
-            db.record_sync_state(conn, pid, "followers", "ok", count=int(reading["total"]), error_msg="", at_str=now_str)
-            out[pid] = {"ok": True, "status": "ok", "total": reading["total"], "backfilled": backfilled, "updatedAt": now_str}
-            ok_count += 1
-            db.log_event(
-                conn,
-                "采数",
-                pname,
-                "采集粉丝数",
-                f"实测 {reading['total']:,} 粉" + (f"（补齐 {backfilled} 天历史）" if backfilled else ""),
-            )
+        cdp_ids.append(pid)
+
+    # 2. 其余平台（或 CLI 临时失败平台）回退专用 Chrome CDP
+    if cdp_ids:
+        st = cdp.chrome_status(cfg)
+        if not st["online"]:
+            st = cdp.ensure_chrome(cfg, foreground=False)
+        async with cdp.CDPClient(st["ws_url"]) as client:
+            for pid in cdp_ids:
+                pname = PLATFORM_SPECS[pid]["name"]
+                res = await _collect_follower_one(client, pid)
+                status = res.get("status", "error")
+                reading = res.get("reading")
+                err_msg = res.get("error") or ""
+                if status != "ok" or not reading:
+                    db.record_sync_state(conn, pid, "followers", status, count=0, error_msg=err_msg, at_str=now_str)
+                    out[pid] = {"ok": False, "status": status, "transport": "cdp", "reason": err_msg or "采集失败"}
+                    errors.append({"platform": pid, "name": pname, "kind": "followers", "status": status, "error": err_msg})
+                    db.log_event(conn, "采数", pname, "采集粉丝数", f"{'未登录' if status == 'not_logged_in' else '失败'}：{err_msg[:60]}")
+                    continue
+                backfilled = save_follower_reading(conn, pid, reading)
+                db.record_sync_state(conn, pid, "followers", "ok", count=int(reading["total"]), error_msg="", at_str=now_str)
+                out[pid] = {"ok": True, "status": "ok", "transport": "cdp", "total": reading["total"], "backfilled": backfilled, "updatedAt": now_str}
+                ok_count += 1
+                db.log_event(
+                    conn,
+                    "采数",
+                    pname,
+                    "采集粉丝数",
+                    f"实测 {reading['total']:,} 粉" + (f"（补齐 {backfilled} 天历史）" if backfilled else ""),
+                )
 
     conn.execute("INSERT OR REPLACE INTO kv(k, v) VALUES ('last_metrics_at', ?)", (now_str,))
     conn.execute("INSERT OR REPLACE INTO kv(k, v) VALUES ('last_followers_at', ?)", (now_str,))

@@ -13,7 +13,7 @@ import sqlite3
 from pathlib import Path
 from typing import Any
 
-from . import ai, cdp, config, db, platforms, projects
+from . import ai, cdp, config, db, platform_cli, platforms, projects
 
 UPLOAD_URLS: dict[str, str] = {
     "douyin": "https://creator.douyin.com/creator-micro/content/upload",
@@ -1015,6 +1015,46 @@ async def fill_platform(
     def _fail_login(msg: str) -> dict[str, Any]:
         return _persist_terminal("failed", msg, cp_stage="blocked_login")
 
+    # 0.5 统一官方 CLI 优先通道：凡已接入且授权就绪的平台（如抖音 douyin-open-cli），优先走官方方案预检，免开 Chrome！
+    tr = platform_cli.resolve_transport(pid, cfg)
+    if tr["transport"] == "official_cli" and shared_client is None:
+        ad = platform_cli.get_adapter(pid)
+        if ad is not None:
+            cov_ratio, cov_path = resolve_cover_for_platform(ep, pid)
+            if cov_path is None and await_cover and PLATFORM_COVER_RATIO.get(pid):
+                cov_ratio, cov_path = await await_cover_ready(conn, episode_id, pid, timeout_s=cover_wait_timeout_s)
+            plan_res = ad.prepare_publish_plan(
+                title=title,
+                desc=desc,
+                tags=tags,
+                video_path=str(video_file) if video_file else "",
+                cover_path=str(cov_path) if cov_path else "",
+                private_status=0,
+            )
+            pname = platforms.PLATFORM_SPECS[pid]["name"]
+            if plan_res.get("ok"):
+                pinfo = plan_res["plan"]
+                cov_note = f"封面 {pinfo['coverName']}({cov_ratio})" if pinfo.get("coverName") else "未附自定义封面"
+                detail = (
+                    f"官方 CLI（{ad.cli_name}）投稿方案已核验就绪 · 视频 {pinfo['videoName']}({pinfo['videoSizeMb']}MB) · "
+                    f"{cov_note} · 标题「{title[:18]}」· 确认后可一键官方直发（未自动发布）"
+                )
+                res = _persist_terminal(
+                    "awaiting_user",
+                    detail,
+                    cp_stage="awaiting_user",
+                    extra_cp={"transport": "official_cli", "cliPlan": pinfo, "coverPath": pinfo.get("coverPath", "")},
+                )
+                with _DB_LOCK:
+                    db.log_event(conn, f"EP{ep_num}", pname, "官方 CLI 预检就绪", detail[:60])
+                return {**res, "transport": "official_cli", "cliPlan": pinfo, "dryRunOk": plan_res.get("dryRunOk", False)}
+            # 官方 CLI 预检有缺失（如缺少本地视频），明确报给用户不假成功
+            err_detail = f"官方 CLI（{ad.cli_name}）预检未通过：" + "；".join(plan_res.get("issues") or ["未知原因"])
+            res = _persist_terminal("failed", err_detail, cp_stage="failed", extra_cp={"transport": "official_cli"})
+            with _DB_LOCK:
+                db.log_event(conn, f"EP{ep_num}", pname, "官方 CLI 预检失败", err_detail[:60])
+            return {**res, "transport": "official_cli", "cliPlan": plan_res.get("plan")}
+
     async def _run_with_client(client: cdp.CDPClient) -> dict[str, Any]:
         nonlocal shot_path, has_cover_v, cover_v_file, has_cover_h, cover_h_file
         tid = await client.create_tab(UPLOAD_URLS[pid], active=(shared_client is None))
@@ -1435,9 +1475,17 @@ async def fill_platforms_batch(
     if platform_runner is not None:
         await asyncio.gather(*(_run_one(pid, None) for pid in targets))
     else:
-        st = cdp.ensure_chrome(cfg, foreground=True)
-        async with cdp.CDPClient(st["ws_url"]) as shared_cli:
-            await asyncio.gather(*(_run_one(pid, shared_cli) for pid in targets))
+        cli_targets = [pid for pid in targets if platform_cli.resolve_transport(pid, cfg)["transport"] == "official_cli"]
+        cdp_targets = [pid for pid in targets if pid not in cli_targets]
+        if cdp_targets:
+            st = cdp.ensure_chrome(cfg, foreground=True)
+            async with cdp.CDPClient(st["ws_url"]) as shared_cli:
+                await asyncio.gather(
+                    *(_run_one(pid, None) for pid in cli_targets),
+                    *(_run_one(pid, shared_cli) for pid in cdp_targets),
+                )
+        else:
+            await asyncio.gather(*(_run_one(pid, None) for pid in cli_targets))
 
     cover_task_result: Any = None
     if bg_cover_task is not None:
@@ -1462,6 +1510,106 @@ async def fill_platforms_batch(
         "coverTask": cover_task_result,
         "checkpoints": load_publish_checkpoints(ep_num),
     }
+
+
+def commit_cli_publish(
+    conn: sqlite3.Connection,
+    episode_id: int,
+    pid: str,
+    *,
+    confirmed: bool = False,
+    private_status: int = 0,
+    cfg: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """经用户明确确认（confirmed=True）后，通过平台官方 CLI 上传视频、自定义封面并正式投稿。"""
+    if not confirmed:
+        raise ValueError("安全拦截：必须明确传入 confirmed=True（由用户确认最终视频、封面、标题与可见范围）才允许官方 CLI 提交投稿")
+    if pid not in UPLOAD_URLS:
+        raise ValueError(f"不支持的平台：{pid}")
+    cfg = cfg or config.load_config()
+    ad = platform_cli.get_adapter(pid)
+    if not ad:
+        raise ValueError(f"{pid} 暂未接入官方 CLI 适配器，请走 Chrome CDP 发布")
+    tr = platform_cli.resolve_transport(pid, cfg)
+    if tr["transport"] != "official_cli":
+        raise ValueError(f"{pid} 官方 CLI 当前不可用：{tr.get('reason')}")
+
+    with _DB_LOCK:
+        ep = get_episode(conn, episode_id)
+    if not ep:
+        raise ValueError("找不到该发布期次")
+
+    ep_num = int(ep["episode"])
+    title, desc, tags = _copy_for_platform(ep, pid)
+    video_file = Path(ep["videoPath"]).expanduser() if ep.get("videoPath") else None
+    video_fp = _file_fingerprint(video_file)
+    _, cov_path = resolve_cover_for_platform(ep, pid)
+
+    # 若上次上传视频成功但投稿失败，且本地视频指纹未变，直接复用保留的 videoId/imageId，绝不重复上传
+    prev_cp = (load_publish_checkpoints(ep_num).get("platforms") or {}).get(pid) or {}
+    reuse_vid = str(prev_cp.get("videoId") or "") if prev_cp.get("videoFingerprint") == video_fp else ""
+    reuse_img = str(prev_cp.get("imageId") or "") if prev_cp.get("coverPath") == (str(cov_path) if cov_path else "") else ""
+
+    res = ad.commit_publish(
+        title=title,
+        desc=desc,
+        tags=tags,
+        video_path=str(video_file) if video_file else "",
+        cover_path=str(cov_path) if cov_path else "",
+        private_status=int(private_status),
+        confirmed=True,
+        existing_video_id=reuse_vid,
+        existing_image_id=reuse_img,
+    )
+    pname = platforms.PLATFORM_SPECS[pid]["name"]
+    ts = db.now_iso()
+    if res.get("ok"):
+        # private_status == 1（仅自己可见）视为已提交自见预览；0 公开视为 published
+        st_final = "published" if int(private_status) == 0 else "awaiting_user"
+        share_url = str(res.get("shareUrl") or "")
+        det = (
+            f"官方 CLI（{ad.cli_name}）投稿已提交（{'公开' if int(private_status) == 0 else '仅自己可见预览'}）"
+            + (f" · item_id={res['itemId']}" if res.get("itemId") else "")
+        )
+        with _DB_LOCK:
+            conn.execute(
+                """INSERT INTO publish_tasks(episode_id, platform, state, detail, url, screenshot_path, metrics_json, updated_at)
+                   VALUES (?,?,?,?,?,'','{}',?)
+                   ON CONFLICT(episode_id, platform) DO UPDATE SET
+                     state=excluded.state, detail=excluded.detail,
+                     url=CASE WHEN excluded.url != '' THEN excluded.url ELSE url END,
+                     updated_at=excluded.updated_at""",
+                (episode_id, pid, st_final, det, share_url, ts),
+            )
+            conn.commit()
+            db.log_event(conn, f"EP{ep_num}", pname, "官方 CLI 投稿已提交", det[:60])
+        save_platform_checkpoint(
+            ep_num,
+            pid,
+            st_final,
+            transport="official_cli",
+            videoFingerprint=video_fp,
+            coverPath=str(cov_path) if cov_path else "",
+            videoId=res.get("videoId", ""),
+            imageId=res.get("imageId", ""),
+            itemId=res.get("itemId", ""),
+            shareUrl=share_url,
+            error="",
+        )
+        return {**res, "state": st_final, "detail": det, "episode": get_episode(conn, episode_id)}
+
+    save_platform_checkpoint(
+        ep_num,
+        pid,
+        "failed",
+        transport="official_cli",
+        videoFingerprint=video_fp,
+        coverPath=str(cov_path) if cov_path else "",
+        videoId=res.get("videoId", ""),
+        imageId=res.get("imageId", ""),
+        error=str(res.get("error") or ""),
+    )
+    return {**res, "state": "failed", "episode": get_episode(conn, episode_id)}
 
 
 async def sync_platform_link(

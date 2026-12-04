@@ -12,7 +12,7 @@ import sqlite3
 from pathlib import Path
 from typing import Any
 
-from . import ai, config, covers, cutter, db, editroom, events, metrics, platforms, publisher
+from . import ai, config, covers, cutter, db, editroom, events, metrics, platform_cli, platforms, publisher
 
 MOTION_TO_DENSITY = {"light": "低", "medium": "中", "heavy": "高"}
 MOTION_LABELS = {"light": "轻动效", "medium": "中等动效", "heavy": "重动效"}
@@ -212,6 +212,8 @@ def get_studio_status(conn: sqlite3.Connection, cfg: dict[str, Any] | None = Non
         "workflows": list_workflows(),
         "editroom": editroom.probe_editroom(cfg),
         "editEnginePreference": str(cfg.get("editEngine") or "auto"),
+        "cliAdapters": platform_cli.list_adapters_status(cfg),
+        "platformTransportMode": str(cfg.get("platformTransportMode") or "cli_first"),
         "inboxUnreadCount": inbox_unread,
         "watchDir": str(Path(str(cfg.get("watchDir") or "~/Movies/ParkStudio/Inbox")).expanduser()),
         "nextForAgent": _build_agent_hint(item, goals_summary),

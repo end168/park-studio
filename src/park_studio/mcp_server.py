@@ -187,6 +187,24 @@ TOOLS: list[dict[str, Any]] = [
             },
         },
     },
+    {
+        "name": "studio_cli_adapters_status",
+        "description": "查看各平台官方 CLI 适配器（如抖音 douyin-open-cli）的安装态、授权态与路由策略（官方 CLI 优先 → Chrome CDP 自动回退）。",
+        "inputSchema": {"type": "object", "properties": {}, "additionalProperties": False},
+    },
+    {
+        "name": "studio_commit_cli_publish",
+        "description": "仅在向用户展示最终视频文件、自定义封面、完整标题/话题与可见范围并获得用户明确确认后，通过平台官方 CLI（如 douyin-open-cli）执行官方上传视频+封面+投稿。",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "platform": {"type": "string", "description": "平台标识，例如 douyin"},
+                "confirmed": {"type": "boolean", "description": "必须为 true（代表用户已核对方案并明确授权本次投稿）"},
+                "private_status": {"type": "integer", "enum": [0, 1, 2], "default": 0, "description": "0=公开可见，1=仅自己可见（安全预览），2=好友可见"},
+            },
+            "required": ["platform", "confirmed"],
+        },
+    },
 ]
 
 
@@ -292,6 +310,18 @@ def dispatch_tool(name: str, args: dict[str, Any] | None = None, *, base_url: st
             "scan_signals": bool(a.get("scan_signals", True)),
             "notify": bool(a.get("notify", True)),
         }, base_url=base_url, timeout=180.0)
+    if name == "studio_cli_adapters_status":
+        return _call_backend("GET", "/api/cli-adapters", base_url=base_url, timeout=20.0)
+    if name == "studio_commit_cli_publish":
+        st = _call_backend("GET", "/api/workflow/status", base_url=base_url, timeout=20.0)
+        ep_id = (st.get("activeItem") or {}).get("episodeId")
+        if not ep_id:
+            raise RuntimeError("当前在制内容尚未生成发布单，请先调用 studio_produce_package")
+        return _call_backend("POST", f"/api/publish/{int(ep_id)}/commit-cli", {
+            "platform": a.get("platform", ""),
+            "confirmed": bool(a.get("confirmed", False)),
+            "private_status": int(a.get("private_status", 0)),
+        }, base_url=base_url, timeout=360.0)
     raise ValueError(f"未知的 MCP 工具：{name}")
 
 
