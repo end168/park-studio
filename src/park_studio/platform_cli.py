@@ -153,7 +153,7 @@ class DouyinOpenCLIAdapter(PlatformCLIAdapter):
             if binary in _VERSION_CACHE:
                 return _VERSION_CACHE[binary]
         try:
-            proc = subprocess.run([binary, "--version"], capture_output=True, text=True, timeout=3.0)
+            proc = subprocess.run([binary, "--version"], capture_output=True, text=True, timeout=8.0)
             v = (proc.stdout or proc.stderr or "").strip().splitlines()[0] if (proc.stdout or proc.stderr) else ""
         except Exception:
             v = ""
@@ -187,7 +187,7 @@ class DouyinOpenCLIAdapter(PlatformCLIAdapter):
                     return dict(hit[1])
         ver = self._version(binary)
         try:
-            code, payload, err = self.run_cmd(["auth", "status"], timeout_s=5.0)
+            code, payload, err = self.run_cmd(["auth", "status"], timeout_s=15.0)
         except Exception as exc:
             res = {
                 "platform": self.platform,
@@ -203,8 +203,6 @@ class DouyinOpenCLIAdapter(PlatformCLIAdapter):
                 "hint": "检查抖音官方 CLI 登录态失败，自动回退 Chrome CDP",
                 "installDocUrl": self.install_doc_url,
             }
-            with _STATUS_LOCK:
-                _STATUS_CACHE[self.platform] = (time.monotonic(), res)
             return dict(res)
 
         data = payload.get("data") if isinstance(payload.get("data"), dict) else {}
