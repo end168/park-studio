@@ -16,8 +16,8 @@
           id: 'prereq',
           h: { zh: '环境要求', en: 'Prerequisites' },
           body: {
-            zh: `<ul><li>Python <code>&gt;= 3.11</code></li><li>Chrome 或 Chromium（用于专用 CDP <code>:9333</code> 7 平台填表，绝不碰你的日常浏览器）</li><li>可选：任意已安装的本机 Coding Agent CLI（<code>gemini</code> / <code>claude</code> / <code>codex</code> / <code>agy</code>）</li><li>可选：<code>ffmpeg</code> 与 <code>mlx-whisper</code>（用于 Apple Silicon 本地一键粗剪）</li></ul>`,
-            en: `<ul><li>Python <code>&gt;= 3.11</code></li><li>Chrome or Chromium (for the isolated CDP <code>:9333</code> autofill profile)</li><li>Optional: Any local Coding Agent CLI (<code>gemini</code> / <code>claude</code> / <code>codex</code> / <code>agy</code>)</li><li>Optional: <code>ffmpeg</code> and <code>mlx-whisper</code> for local rough cutting</li></ul>`,
+            zh: `<ul><li>Python <code>&gt;= 3.11</code></li><li>Chrome 或 Chromium（用于专用 CDP <code>:9333</code> 12 平台按需填表，绝不碰你的日常浏览器）</li><li>可选：任意已安装的本机 Coding Agent CLI（<code>gemini</code> / <code>claude</code> / <code>codex</code> / <code>agy</code>）或直接通过 <b>MCP</b> 接入</li><li>可选：<code>ffmpeg</code> 与 <code>mlx-whisper</code>（用于 Apple Silicon 本地一键粗剪）</li></ul>`,
+            en: `<ul><li>Python <code>&gt;= 3.11</code></li><li>Chrome or Chromium (for the isolated CDP <code>:9333</code> 12-platform autofill profile)</li><li>Optional: Any local Coding Agent CLI (<code>gemini</code> / <code>claude</code> / <code>codex</code> / <code>agy</code>) or native <b>MCP</b> client</li><li>Optional: <code>ffmpeg</code> and <code>mlx-whisper</code> for local rough cutting</li></ul>`,
           },
         },
         {
@@ -100,66 +100,100 @@ open "dist/Park Studio.app"`,
       ],
     },
     {
-      id: 'hub',
-      group: { zh: '五个视图', en: 'Five Views' },
-      title: { zh: '中控与运营大屏', en: 'Command Hub & Dashboard' },
+      id: 'mcp',
+      group: { zh: '开始使用', en: 'Getting Started' },
+      title: { zh: 'MCP 接入与实时画布', en: 'MCP Server & Live Canvas' },
       lead: {
-        zh: '打开第一屏同时看到两件事：你现在正在推进哪一步，以及 7 平台全网运营盘面。',
-        en: 'One first screen showing both where you left off right now and your real cross-platform growth.',
+        zh: '内置 15 个零依赖标准 MCP Tools（JSON-RPC 2.0 over stdio）+ SSE 实时画布，在 Antigravity / Claude Code / Codex 里边聊边驱动整条生产线。',
+        en: 'Ships 15 zero-dependency MCP tools (stdio) paired with an SSE Live Canvas so your browser updates in real time as your Agent works.',
+      },
+      sections: [
+        {
+          id: 'mcp-install',
+          h: { zh: '一行命令注册 MCP', en: 'One-Command MCP Registration' },
+          code: {
+            lang: 'bash',
+            src: `park-studio doctor
+park-studio mcp install antigravity   # ~/.gemini/antigravity/mcp_config.json
+park-studio mcp install claude        # ~/.claude.json
+park-studio mcp install codex         # ~/.codex/config.toml`,
+          },
+          body: {
+            zh: `<p>也可在工作台右上角「系统」页直接点击按钮一键写入，自动安全合并，绝不覆盖已有其他 MCP 服务。</p>`,
+            en: `<p>Or click the one-button installer inside System Settings — it safely merges without touching your existing MCP servers.</p>`,
+          },
+        },
+        {
+          id: 'human-boundaries',
+          h: { zh: '人机硬边界（内置 SOP 规则）', en: 'Explicit Human vs. Agent Boundaries' },
+          body: {
+            zh: `<div class="callout good"><b>人守住灵魂与拍板权：</b>选题写稿（Agent 绝不代写初稿）、拍摄、前 3 秒 Hook、6 选 1 标题、轻/中/重动效档位、以及逐平台最终点击发布全部归人；Agent 负责转写粗剪、封面与中英文案、自动对标拆解和安全填表。</div>`,
+            en: `<div class="callout good"><b>Human owns voice & approval:</b> Scriptwriting (no ghostwriting), filming, 3s Hook, picking 1 of 6 titles, light/medium/heavy motion tier, and final Publish always stay with you.</div>`,
+          },
+        },
+      ],
+    },
+    {
+      id: 'hub',
+      group: { zh: '六个视图', en: 'Six Views' },
+      title: { zh: '中控与目标大屏', en: 'Command Hub & Goals' },
+      lead: {
+        zh: '打开第一屏同时看到两件事：当前唯一在制主线停在哪一步，以及 12 平台每周 KPI 与 30 天触达目标倒推。',
+        en: 'One first screen uniting your single active episode with Weekly Output KPIs, 30-day reach math, and 12-platform growth.',
       },
       sections: [
         {
           id: 'wip',
-          h: { zh: '顶部「正在做」推进条', en: 'Top "In Progress" Strip' },
+          h: { zh: '顶部「当前推进 + 目标倒推」双主卡', en: 'Focus Item & Reach Reverse-Math' },
           body: {
-            zh: `<p>中控顶部固定 3 张推进卡，一键直达：<b>正在剪的集数</b>（当前停在镜头表哪一镜）、<b>待确认发布的平台</b>（已填表等你亲自点发）、以及<b>今日 AI 日报头条</b>。</p>`,
-            en: `<p>Three live shortcut cards jump directly to your active cut, platforms awaiting your final publish click, and today\'s top AI briefing item.</p>`,
+            zh: `<p>左卡专注当前唯一在制项（配合「流水线 · 回收站」支持恢复与 Clean Slate 清空）；右卡根据你的每周发布 KPI 与 30 天全平台触达目标，自动按实测单期均播倒推还需要发几条。</p>`,
+            en: `<p>Track 1 active episode end-to-end alongside Weekly Output KPIs and automatic 30-day reach reverse-math computed from your real average views.</p>`,
           },
         },
         {
           id: 'fans',
-          h: { zh: '全平台总粉丝与人话结论', en: 'Stacked Followers & Plain-English Insights' },
+          h: { zh: '全平台总粉丝与每期触达趋势', en: 'Stacked Followers & Episode Reach' },
           body: {
-            zh: `<p>所有粉丝数与单期播放数据均来自你本机专用 Chrome 实测采集，写入本地 SQLite 后实时绘制按平台堆叠涨粉图（带发布日虚线标记）与 7 平台独立走势卡。</p>`,
-            en: `<p>All follower counts and episode view metrics are synced locally into SQLite and rendered as stacked daily growth bars with episode release markers.</p>`,
+            zh: `<p>所有粉丝数与单期播放数据均来自官方 CLI / 专用 Chrome 实测采集，写入本地 SQLite 后实时切换「每期触达 / 每日涨掉粉 / 累计总粉丝」，未接入平台安静显示「未接入」。</p>`,
+            en: `<p>All follower and view metrics sync locally into SQLite with switchable Episode Reach, Diverging Daily Gain/Loss, and Cumulative Followers charts.</p>`,
           },
         },
       ],
     },
     {
       id: 'topic',
-      group: { zh: '五个视图', en: 'Five Views' },
-      title: { zh: '选题与 Obsidian 只读', en: 'Topics & Read-Only Obsidian' },
+      group: { zh: '六个视图', en: 'Six Views' },
+      title: { zh: '选题 · 搞钱亮点 · 智能对标', en: 'Topics, Highlights & Smart Benchmarks' },
       lead: {
-        zh: '严格只读挂载本地 Obsidian，结合对标爆款库与本机 Coding Agent 完成找题、写稿、三路审稿。',
-        en: 'Mount your local Obsidian vault strictly read-only, pair with breakout benchmarks, and draft using local Coding Agents.',
+        zh: 'Obsidian 只读 AI 日报置顶「搞钱与增长亮点」，叠加每日增量自动转写与 AI 拆解的对标爆款库。',
+        en: 'Read-only Obsidian AI briefs with pinned Money & Growth Highlights plus daily incremental auto-transcribed benchmark teardowns.',
       },
       sections: [
         {
           id: 'obsidian-ro',
-          h: { zh: 'Obsidian 严格只读承诺', en: 'Strict Read-Only Vault' },
+          h: { zh: 'AI 日报置顶「💰 搞钱与增长亮点」', en: 'Pinned Money & Growth Highlights' },
           body: {
-            zh: `<div class="callout good"><b>绝不改写原文件：</b>Park Studio 仅读取你勾选的 Obsidian 目录（日报、原始输出、拆解笔记），所有「加入选题」、写稿草稿与审稿结论均存入独立 SQLite 数据库。</div>`,
-            en: `<div class="callout good"><b>Never mutates your vault:</b> Park Studio only reads selected Obsidian folders. Topic states, drafts, and audits live strictly in SQLite.</div>`,
+            zh: `<div class="callout good"><b>绝不改写原文件：</b>Park Studio 只读扫描 Obsidian 日报，自动提取带真实变现金额与粉丝/播放/用户增长数字的条目置顶高亮展示，过滤无关技术参数噪音。</div>`,
+            en: `<div class="callout good"><b>Strictly read-only:</b> Automatically highlights items with concrete revenue, view, or follower/user growth figures right at the top of your AI Daily.</div>`,
           },
         },
         {
-          id: 'audit3',
-          h: { zh: '三路审稿诊断与零 API 费', en: '3-Axis Audit with Zero API Fees' },
+          id: 'smart-bm',
+          h: { zh: '智能对标解析与每日增量自动拆解', en: 'Smart Resolver & Daily Auto-Teardown' },
           body: {
-            zh: `<p>在「系统」页选择你电脑里已安装的 <code>gemini</code> / <code>claude</code> / <code>codex</code> / <code>agy</code> CLI，一键生成 3–5 个备选开头钩子，并输出「价值 / 共鸣 / 节奏」三路量化诊断与最小改法。</p>`,
-            en: `<p>Select any installed local CLI (<code>gemini</code>, <code>claude</code>, <code>codex</code>, <code>agy</code>) in Settings to generate hooks and Value / Resonance / Pacing audits without extra SaaS token charges.</p>`,
+            zh: `<p>支持粘贴主页链接、分享口令甚至单条视频链接自动反查作者，并区分「对标账号 / 老师账号」。通过抖音 64 位雪花 ID 还原<b>真实发布日期</b>（不受置顶旧片干扰）：历史老片静默归档不耗额度，每日巡检仅对近 7 天新片自动转写逐字稿并原地回填 AI 拆解。</p>`,
+            en: `<p>Paste profile URLs, share text, or single video links to resolve authors, decode exact Douyin snowflake publish dates (immune to old pinned videos), archive historical baselines quietly, and auto-transcribe + AI-teardown newly published videos daily.</p>`,
           },
         },
       ],
     },
     {
       id: 'cut',
-      group: { zh: '五个视图', en: 'Five Views' },
-      title: { zh: '双模式本地剪辑', en: 'Dual-Mode Local Cutting' },
+      group: { zh: '六个视图', en: 'Six Views' },
+      title: { zh: '双模式剪辑与 Editroom 桥接', en: 'Dual-Mode Cutting & Editroom' },
       lead: {
-        zh: '支持「一键离线粗剪」与「高级镜头表 Spec Table」双模式，并可拆分独立的剪辑 Agent。',
-        en: 'Choose between one-click offline rough cutting and Spec Table motion editing with an independent Cut Agent.',
+        zh: '支持「一键离线粗剪」「高级镜头表」与 Editroom 多轨精剪 MCP 桥接，内置 2,656 款紧凑视觉素材库。',
+        en: 'Choose one-click offline rough cutting, Spec Table motion editing, or Editroom MCP multi-track handoff alongside 2,656 visual assets.',
       },
       sections: [
         {
@@ -172,21 +206,21 @@ open "dist/Park Studio.app"`,
         },
         {
           id: 'spec-table',
-          h: { zh: '模式二：镜头表与独立剪辑 Agent', en: 'Mode 2: Spec Table & Cut Agent' },
+          h: { zh: '模式二：镜头表与 Editroom 多轨交棒', en: 'Mode 2: Spec Table & Editroom Handoff' },
           body: {
-            zh: `<p>支持在「系统」中为剪辑单独指定 Agent（例如全局用 Gemini CLI，剪辑单独用 Codex 或 Claude Code），一键导出 <code>worktable.json</code> 并实时查看后台渲染任务日志。</p>`,
-            en: `<p>Assign a dedicated Cut Agent independently from your main writing Agent, export <code>worktable.json</code>, and stream live job logs directly in the UI.</p>`,
+            zh: `<p>支持为剪辑单独指定 Agent 并导出 <code>worktable.json</code>；当本机 Editroom MCP（<code>:47920</code>）在线时，中/重动效项目可直接装配帧对齐多轨时间轴供 GUI 微调并回流成片。</p>`,
+            en: `<p>Assign a dedicated Cut Agent, export <code>worktable.json</code>, or hand off frame-aligned multi-track timelines directly to Editroom MCP (<code>:47920</code>) and sync the exported master back.</p>`,
           },
         },
       ],
     },
     {
       id: 'publish',
-      group: { zh: '五个视图', en: 'Five Views' },
-      title: { zh: '12 平台 CDP 安全发布', en: '12-Platform Safe CDP Publishing' },
+      group: { zh: '六个视图', en: 'Six Views' },
+      title: { zh: '12 平台官方 CLI + CDP 安全发布', en: '12-Platform CLI + Safe CDP Publishing' },
       lead: {
-        zh: '100% MIT 自研专用 Chrome CDP 填表引擎，支持 12 个海内外平台按需勾选，国内 4 平台严格「只填不点发」。',
-        en: '100% MIT Chrome CDP autofill engine across 12 opt-in platforms with strict human-in-the-loop guardrails on domestic Chinese platforms.',
+        zh: '统一官方 CLI 能力路由（适配抖音 douyin-open-cli v1.0.11）+ 100% MIT 自研专用 Chrome CDP 并发填表引擎，国内 4 平台严格「只填不点发」。',
+        en: 'Capability-routed official platform CLI (Douyin v1.0.11) + 100% MIT isolated Chrome CDP autofill across 12 opt-in platforms with strict human guardrails.',
       },
       sections: [
         {
@@ -220,8 +254,35 @@ open "dist/Park Studio.app"`,
       ],
     },
     {
+      id: 'ops',
+      group: { zh: '六个视图', en: 'Six Views' },
+      title: { zh: '运营漏斗与抖音 AI 分身', en: 'Operations & Douyin AI Avatar' },
+      lead: {
+        zh: '从纯播放量升级为「单条作品真实转化漏斗」，整合评论区需求聚类雷达与抖音官方 AI 分身托管控制台。',
+        en: 'Go beyond raw views with per-video conversion funnels, comment demand clustering, and Douyin official AI Avatar scene management.',
+      },
+      sections: [
+        {
+          id: 'ops-funnel',
+          h: { zh: '单条作品转化效率榜（Keep vs. Revisit）', en: 'Per-Video Conversion Efficiency' },
+          body: {
+            zh: `<p>打通 L1 流量层 → L2 评论高意向潜客 → L3 合规回评承接 → L4 线索成交，帮你留下「少播高转」的好钩子并复盘「高播低转」的作品；针对 <code>douyin-open-cli v1.0.11</code> 下架评论接口的变化，自动回退至一键复制话术 + 创作者中心回评闭环。</p>`,
+            en: `<p>Tracks L1 Views → L2 High-Intent Comments → L3 Compliant Replies → L4 Closed Clients, with automatic Creator Center workflow fallback for retired CLI endpoints.</p>`,
+          },
+        },
+        {
+          id: 'ops-avatar',
+          h: { zh: '抖音官方 AI 分身控制台', en: 'Douyin Official AI Avatar Console' },
+          body: {
+            zh: `<p>直连抖音官方 CLI 托管分身接口，一屏管理 <b>AI 聊天 / 私信 / 作品评论区（@触发）</b> 三大端内合规被动承接场景，支持一键填入 3 阶转化承接人设并实时更新审核。</p>`,
+            en: `<p>Connects to Douyin's official CLI hosted avatar controls to toggle AI Chat, Direct Messages, and @-triggered comment replies and update your persona directly.</p>`,
+          },
+        },
+      ],
+    },
+    {
       id: 'review',
-      group: { zh: '五个视图', en: 'Five Views' },
+      group: { zh: '六个视图', en: 'Six Views' },
       title: { zh: '1 / 3 / 7 天同龄复盘', en: 'Day-1 / 3 / 7 Cohort Review' },
       lead: {
         zh: '不拿刚发 1 天的视频去和发了半年的老视频比，用同龄基准看清每一期的真实进步。',
@@ -230,10 +291,10 @@ open "dist/Park Studio.app"`,
       sections: [
         {
           id: 'cohort',
-          h: { zh: '同龄对比与抖音时长散点', en: 'Same-Age Cohorts & Duration Scatter' },
+          h: { zh: '同龄对比与抖音深度留存体检', en: 'Same-Age Cohorts & Retention Diagnostics' },
           body: {
-            zh: `<p>每期发布后自动归并 7 平台播放、点赞、收藏与评论，计算综合互动率与收藏/赞比值；抖音分析页提供「视频时长 × 播放量」散点图与账号中位数基线，自动用金色标出 <code>3×</code> 以上爆款。</p>`,
-            en: `<p>Consolidates cross-platform views, likes, favorites, and comments per episode, plus a Douyin duration-vs-views scatter plot highlighting <code>3×</code> breakout outliers.</p>`,
+            zh: `<p>每期发布后自动归并 12 平台播放、点赞、收藏与评论（支持手动合期/拆期），抖音分析页提供 2s 留存、5s 完播、封面点击、「视频时长 × 播放量」散点图与可视化高管周报，自动用金色标出 <code>3×</code> 以上爆款。</p>`,
+            en: `<p>Consolidates 12-platform views, likes, favorites, and comments per episode (with manual merge/split), plus Douyin 2s/5s retention diagnostics, duration scatter, and executive weekly briefs.</p>`,
           },
         },
       ],
@@ -243,8 +304,8 @@ open "dist/Park Studio.app"`,
       group: { zh: '工程与规范', en: 'Engineering' },
       title: { zh: '统一工程目录与 API', en: 'Project Directory Spec & API' },
       lead: {
-        zh: '所有 AI Agent 与发布引擎共用同一套标准目录结构，人类无需操心文件夹怎么命名。',
-        en: 'One predictable folder layout shared by every AI agent and the 7-platform publisher.',
+        zh: '所有 AI Agent、MCP 工具与发布引擎共用同一套标准目录结构，人类无需操心文件夹怎么命名。',
+        en: 'One predictable folder layout shared by every AI agent, MCP tool, and the 12-platform publisher.',
       },
       sections: [
         {
@@ -342,8 +403,8 @@ open "dist/Park Studio.app"`,
           id: 'q3',
           h: { zh: '没有 Obsidian 也能用吗？', en: 'Can I use Park Studio without Obsidian?' },
           body: {
-            zh: `<p>完全可以。Obsidian 目录是可选项，你依然可以正常使用手动选题、对标爆款库、写稿审稿、双模式剪辑、7 平台自动填表与全网复盘大屏。</p>`,
-            en: `<p>Yes. Obsidian is optional — manual topics, benchmark teardowns, scripting, cutting, 7-platform autofill, and analytics all work standalone.</p>`,
+            zh: `<p>完全可以。Obsidian 目录是可选项，你依然可以正常使用手动选题、智能对标爆款库、写稿审稿、双模式剪辑、12 平台按需填表、运营与抖音 AI 分身控制台以及全网复盘大屏。</p>`,
+            en: `<p>Yes. Obsidian is optional — manual topics, smart benchmark teardowns, scripting, cutting, 12-platform autofill, operations/AI Avatar, and analytics all work standalone.</p>`,
           },
         },
       ],

@@ -289,6 +289,25 @@
       day: d0,
       days: [d0, d1, d3],
       total: 4,
+      highlights: [
+        {
+          id: 'n1',
+          title: 'Local-First Content Studios Are Rising: Creators Swap Monthly SaaS for Local CLIs',
+          summary: 'Solo creators hit $12k MRR + 48k new followers in 30 days after switching to daily 12-platform local distribution.',
+          stats: [
+            { kind: 'money', value: '$12k MRR', label: 'revenue' },
+            { kind: 'growth', value: '+48k', label: 'followers' },
+          ],
+        },
+        {
+          id: 'n3',
+          title: 'Zero-Signup Live Demos + One-Click AI Deploy Prompts Outperform Static READMEs',
+          summary: 'Interactive browser sandbox lifted repo conversion 4.2x and added 180k views across launch week.',
+          stats: [
+            { kind: 'growth', value: '180k', label: 'views' },
+          ],
+        },
+      ],
       parts: [
         {
           name: 'Must-Read Today · Local AI & Creator Tools',
@@ -315,6 +334,25 @@
       day: d0,
       days: [d0, d1, d3],
       total: 4,
+      highlights: [
+        {
+          id: 'n1',
+          title: '开源本地内容工作台兴起：创作者开始用本机 CLI 替代月费 SaaS',
+          summary: '单人创作者切到 12 平台日更本地流水线，30 天新增 4.8 万粉并实现 $12k MRR 咨询变现。',
+          stats: [
+            { kind: 'money', value: '$12k MRR', label: '变现' },
+            { kind: 'growth', value: '+4.8万', label: '涨粉' },
+          ],
+        },
+        {
+          id: 'n3',
+          title: '免注册在线 Demo + 一键发给 AI 助手部署，成为开源项目增长新范式',
+          summary: '上线免注册交互沙盒后首周全网 18 万播放，星标与进群转化率提升 4.2 倍。',
+          stats: [
+            { kind: 'growth', value: '18万', label: '播放' },
+          ],
+        },
+      ],
       parts: [
         {
           name: '今日必看 · 本地 AI 与创作者工具',
@@ -656,7 +694,7 @@
         ok: true,
         demoMode: true,
         needsOnboarding: false,
-        config: { onboardingDone: true, aiBackend: 'gemini', uiLang: IS_EN ? 'en' : 'zh' },
+        config: { onboardingDone: true, aiBackend: 'gemini', uiLang: IS_EN ? 'en' : 'zh', weeklyVideoGoal: 3, reach30dGoal: 1000000 },
         platformStatus: DB.platformStatus,
         vaultStatus: DB.vaultStatus,
         chromeStatus: DB.chromeStatus,
@@ -666,7 +704,90 @@
         devDaily: DB.devDaily,
         publishEpisodes: DB.publishEpisodes,
         projects: DB.projects,
-        analytics: DB.analytics,
+        analytics: {
+          ...DB.analytics,
+          platformViews: { douyin: 114720, bilibili: 65480, x: 60420, youtube: 30840, tiktok: 26800, xhs: 14800, instagram: 11200, linkedin: 7960, threads: 5400 },
+          goals: {
+            weeklyPublished: 2,
+            reach30d: 337620,
+            reachAllTime: 582400,
+            avgReachPerEp: 112540,
+            medianReachPerEp: 92400,
+            daysSinceLastPublish: 1,
+            recentReachSeries: [
+              { label: 'EP36', title: IS_EN ? 'EP36 · AI Script Workflow' : 'EP36 · AI 口播脚本流', views: 54200, date: dayStr(-28) },
+              { label: 'EP37', title: IS_EN ? 'EP37 · 3-Ratio Covers' : 'EP37 · 3 比例封面工坊', views: 78600, date: dayStr(-22) },
+              { label: 'EP38', title: IS_EN ? 'EP38 · Local MCP Agent' : 'EP38 · 本地 MCP 联调', views: 118400, date: dayStr(-16) },
+              { label: 'EP39', title: IS_EN ? 'EP39 · Dual-Mode Cut' : 'EP39 · 离线粗剪与镜头表', views: 76800, date: dayStr(-10) },
+              { label: 'EP40', title: IS_EN ? 'EP40 · Obsidian Voice' : 'EP40 · 只读 Obsidian 语感', views: 92400, date: dayStr(-3) },
+              { label: 'EP41', title: IS_EN ? 'EP41 · 12-Platform Loop' : 'EP41 · 12 平台安全填表闭环', views: 168420, date: dayStr(-1) },
+            ],
+          },
+        },
+        pipeline: {
+          active: [
+            {
+              id: 'ep42',
+              kind: 'topic',
+              topicId: DB.topics[0]?.id || 1,
+              title: IS_EN ? 'EP42 · Agent-First MCP + Daily Auto Benchmark Teardown' : 'EP42 · 用 15 工具 MCP + 每日自动对标拆解，把内容线跑成无人车间',
+              currentStage: 'cut',
+              stageLabel: IS_EN ? 'Cut' : '剪辑',
+              nextAction: IS_EN ? 'Open Cut Workbench to review offline mlx-whisper transcript & Hook cuts, then render -16 LUFS master.' : '进入剪辑台确认 mlx-whisper 离线转写与前 3 秒 Hook 切点，一键渲染 -16 LUFS 成片。',
+              nextLabel: IS_EN ? 'Open Cut Workbench ›' : '继续剪辑 ›',
+              updatedAt: dayStr(0),
+            },
+          ],
+          archived: [],
+          counts: { active: 1, trash: 0 },
+        },
+        opsOverview: {
+          douyinCliReady: true,
+          commentApiAvailable: false,
+          lastSyncAt: new Date().toISOString(),
+          funnel: {
+            totalViews: 168420,
+            worksCount: 3,
+            scannedComments: 142,
+            highIntent: 19,
+            intentSharePct: 13.4,
+            intentPer1kViews: 0.49,
+            highIntentReplied: 14,
+            highIntentPending: 5,
+            replyRatePct: 73.7,
+            totalClients: 8,
+            wonClients: 3,
+            convertedFromComments: 5,
+            wonAmount: 29800,
+          },
+          workEfficiency: [
+            { workId: 'w1', title: IS_EN ? '1 Script -> 12 Platforms Local Loop' : '一期视频发 12 个平台太折磨？本地专用 Chrome 彻底闭环', publishedAt: dayStr(-1), views: 38420, scannedComments: 64, highIntent: 9, intentPer1k: 0.23, replied: 7, converted: 3, verdictLabel: 'Keep · 高转好钩子', verdictCls: 'good' },
+            { workId: 'w2', title: IS_EN ? 'Read-Only Obsidian Vault for Authentic Voice' : '只读挂载 Obsidian，让 AI 写出口播不带机器味', publishedAt: dayStr(-3), views: 42100, scannedComments: 48, highIntent: 6, intentPer1k: 0.14, replied: 5, converted: 2, verdictLabel: 'Keep · 稳步转化', verdictCls: 'good' },
+            { workId: 'w3', title: IS_EN ? '3-Minute Apple Silicon Rough Cut' : '苹果芯片 3 分钟离线粗剪：mlx-whisper 自动删口误', publishedAt: dayStr(-10), views: 34200, scannedComments: 30, highIntent: 4, intentPer1k: 0.12, replied: 2, converted: 0, verdictLabel: 'Revisit · 待补钩子', verdictCls: 'wait' },
+          ],
+          intelligence: {
+            total: 142,
+            categoryBreakdown: [
+              { tag: IS_EN ? 'Deploy / OSS' : '求开源/部署', count: 8, sharePct: 42.1, recommendedShort: '钩', strategy: '引导私信领一键安装指南' },
+              { tag: IS_EN ? 'Safety / CDP' : '问风控安全', count: 6, sharePct: 31.6, recommendedShort: '干', strategy: '干货直答隔离 Chrome 机制' },
+              { tag: IS_EN ? 'Team Custom' : '企业定制咨询', count: 5, sharePct: 26.3, recommendedShort: '问', strategy: '反问团队规模与平台并转私信' },
+            ],
+            clusters: [
+              { id: 'c_oss', label: IS_EN ? 'GitHub & Install' : '求开源地址与安装', count: 8, recommendedShort: '钩', strategy: '引导私信发「开源」由 AI 分身发清单' },
+              { id: 'c_cdp', label: IS_EN ? '12-Platform Guardrails' : '多平台填表会封号吗', count: 6, recommendedShort: '干', strategy: '说明国内 4 平台只填不点发' },
+              { id: 'c_ent', label: IS_EN ? 'Custom Team Setup' : '团队定制部署', count: 5, recommendedShort: '问', strategy: '了解当前团队痛点后转私信评估' },
+            ],
+            insights: [
+              IS_EN ? 'EP41 converts 1.9x better per 1k views than EP39 — keep the live 12-platform autofill hook.' : 'EP41 千播意向率达 EP39 的 1.9 倍，建议保留「12 平台安全填表实机演示」开头钩子。',
+            ],
+          },
+          leads: [
+            { id: 1, workId: 'w1', workTitle: IS_EN ? '1 Script -> 12 Platforms' : '一期视频发 12 个平台太折磨？本地专用 Chrome 彻底闭环', commentId: 'c1', author: IS_EN ? 'Alex · Indie Dev' : '林森 · 独立开发者', content: IS_EN ? 'Can we deploy this for our 4-person studio? Looking for custom workflow!' : '这套太实用了，我们 4 人工作室想定制部署，怎么联系你？', intentLevel: 'high', intentTag: '定制咨询', clusterId: 'c_ent', status: 'pending', suggestedReply: IS_EN ? 'Thanks! Open-source repo is pinned in bio — DM me "Studio" for custom setup details.' : '谢谢认可！开源源码在主页置顶，团队定制可以直接点我主页私信发「定制」，AI 分身会先发给你清单~', createdAt: new Date().toISOString() },
+            { id: 2, workId: 'w1', workTitle: IS_EN ? '1 Script -> 12 Platforms' : '一期视频发 12 个平台太折磨？本地专用 Chrome 彻底闭环', commentId: 'c2', author: IS_EN ? 'Mia · Creator' : '小满做内容', content: IS_EN ? 'How does the local Chrome profile avoid touching my personal tabs?' : '专用 Chrome 会不会影响我平时登的账号和书签呀？', intentLevel: 'high', intentTag: '问风控安全', clusterId: 'c_cdp', status: 'replied', suggestedReply: IS_EN ? 'It runs in an isolated ~/.park-studio/chrome-profile on port :9333 — completely separate!' : '完全隔离的！单独跑在 ~/.park-studio/chrome-profile (:9333)，完全不碰日常浏览器。', createdAt: new Date().toISOString() },
+          ],
+          templates: [],
+          templateStats: [],
+        },
         lastMetricsAt: DB.analytics.lastMetricsAt,
         followersLive: DB.followersLive,
         hasLiveFollowers: true,
@@ -833,6 +954,116 @@
       return jsonRes({ ok: true, env: DB.cutEnv, job: { id: 'demo-job', status: 'done', progress: 100, logs: IS_EN ? ['[Demo] Offline transcription complete', '[Demo] Generated 14 Spec Table shots', '[Demo] Exported worktable.json'] : ['[Demo] 离线转写完成', '[Demo] 生成 14 条镜头表 Spec Table', '[Demo] 已导出 worktable.json'] } });
     }
 
+    if (path === '/api/benchmarks/accounts/resolve' && method === 'POST') {
+      return jsonRes({
+        ok: true,
+        platform: 'douyin',
+        name: IS_EN ? 'Sample AI Creator' : '示例 AI 博主',
+        url: body.input || 'https://www.douyin.com/user/demo',
+        followers: 128000,
+        fromVideo: true,
+        via: 'demo',
+      });
+    }
+    if (path === '/api/benchmarks/auto-teardown') {
+      return jsonRes({ ok: true, processed: 2, skipped: 0, errors: [] });
+    }
+    if (path === '/api/benchmarks/sync-all') {
+      return jsonRes({ ok: true, synced: DB.benchmarks.accounts.length, fetchedTotal: 6, viralHits: [] });
+    }
+    if (path === '/api/cli-adapters') {
+      return jsonRes({
+        ok: true,
+        adapters: [{
+          id: 'douyin',
+          name: '抖音官方 CLI',
+          version: 'v1.0.11',
+          installed: true,
+          authorized: true,
+          nickname: IS_EN ? 'Park Studio Demo' : 'Park演示号',
+          capabilities: { works: true, video_text: true, favorites: true, avatar: true, comments: false, publish: false, followers: false },
+        }],
+      });
+    }
+    if (path === '/api/ops/overview') {
+      return jsonRes({
+        ok: true,
+        douyinCliReady: true,
+        commentApiAvailable: false,
+        lastSyncAt: new Date().toISOString(),
+        funnel: {
+          totalViews: 168420,
+          worksCount: 3,
+          scannedComments: 142,
+          highIntent: 19,
+          intentSharePct: 13.4,
+          intentPer1kViews: 0.49,
+          highIntentReplied: 14,
+          highIntentPending: 5,
+          replyRatePct: 73.7,
+          totalClients: 8,
+          wonClients: 3,
+          convertedFromComments: 5,
+          wonAmount: 29800,
+        },
+        works: [
+          { workId: 'w1', title: IS_EN ? '1 Script -> 12 Platforms Local Loop' : '一期视频发 12 个平台太折磨？本地专用 Chrome 彻底闭环', views: 38420, likes: 1640, comments: 218, highIntent: 9, intentPer1kViews: 0.23, converted: 3, verdict: 'keep', publishDate: dayStr(-1) },
+          { workId: 'w2', title: IS_EN ? 'Read-Only Obsidian Vault for Authentic Voice' : '只读挂载 Obsidian，让 AI 写出口播不带机器味', views: 42100, likes: 1890, comments: 224, highIntent: 6, intentPer1kViews: 0.14, converted: 2, verdict: 'keep', publishDate: dayStr(-3) },
+          { workId: 'w3', title: IS_EN ? '3-Minute Apple Silicon Rough Cut' : '苹果芯片 3 分钟离线粗剪：mlx-whisper 自动删口误', views: 34200, likes: 1420, comments: 162, highIntent: 4, intentPer1kViews: 0.12, converted: 0, verdict: 'revisit', publishDate: dayStr(-10) },
+        ],
+        clusters: [
+          { tag: IS_EN ? 'Open-Source / Deploy' : '求开源/部署教程', count: 8, sample: IS_EN ? 'Where is the GitHub link?' : 'GitHub 开源地址在哪里？支持 Windows 吗？' },
+          { tag: IS_EN ? '12-Platform Autofill' : '问多平台填表安全', count: 6, sample: IS_EN ? 'Does autofill trigger bans?' : '抖音小红书只填不点发会触发风控吗？' },
+          { tag: IS_EN ? 'Enterprise Custom' : '企业定制/培训咨询', count: 5, sample: IS_EN ? 'Can you build this for our team?' : '我们团队 5 个人能定制这套工作流吗？' },
+        ],
+        leads: [
+          { id: 1, workId: 'w1', workTitle: IS_EN ? '1 Script -> 12 Platforms' : '一期视频发 12 个平台太折磨？', commentId: 'c1', author: IS_EN ? 'Alex · Indie Dev' : '林森 · 独立开发者', content: IS_EN ? 'Can we deploy this for our 4-person studio? Looking for custom workflow!' : '这套太实用了，我们 4 人工作室想定制部署，怎么联系你？', intentLevel: 'high', intentTag: '求链接/定制', status: 'pending', suggestedReply: IS_EN ? 'Thanks! Open-source repo is pinned in bio — DM me "Studio" for custom setup details.' : '谢谢认可！开源源码在主页置顶，团队定制可以直接点我主页私信发「定制」，AI 分身会先发给你清单~', createdAt: new Date().toISOString() },
+          { id: 2, workId: 'w1', workTitle: IS_EN ? '1 Script -> 12 Platforms' : '一期视频发 12 个平台太折磨？', commentId: 'c2', author: IS_EN ? 'Mia · Creator' : '小满做内容', content: IS_EN ? 'How does the local Chrome profile avoid touching my personal tabs?' : '专用 Chrome 会不会影响我平时登的账号和书签呀？', intentLevel: 'high', intentTag: '问配置', status: 'replied', suggestedReply: IS_EN ? 'It runs in an isolated ~/.park-studio/chrome-profile on port :9333 — completely separate!' : '完全隔离的！单独跑在 ~/.park-studio/chrome-profile (:9333)，完全不碰日常浏览器。', createdAt: new Date().toISOString() },
+        ],
+      });
+    }
+    if (path === '/api/ops/avatar') {
+      return jsonRes({
+        ok: true,
+        ready: true,
+        nickname: IS_EN ? 'Park Studio Demo' : 'Park演示号',
+        hasVoice: false,
+        hasCustomCode: false,
+        profile: IS_EN
+          ? 'I am the AI assistant for Park Studio (MIT open-source local content OS). Ask me about 12-platform safe autofill, local rough cuts, or custom enterprise workflows.'
+          : '我是 Park Studio（MIT 开源本地内容中控）的官方托管 AI 分身，专注解答 12 平台安全填表、离线粗剪、开源部署与企业 AI 工作流定制问题。',
+        recommendedPersonaV2: '【角色定位】开源内容中控作者分身，专业、克制、不硬广……',
+        scenes: [
+          { id: 'ai_chat', label: 'AI 聊天', active: true, modeLabel: '官方托管 · 已开启', desc: '粉丝主动发起 1v1 AI 对话时自动承接答疑与引导。' },
+          { id: 'im_message', label: '私信', active: true, modeLabel: '官方托管 · 已开启', desc: '粉丝发送站内私信时由 AI 分身第一时间合规回复。' },
+          { id: 'video_comment', label: '作品评论区（@触发）', active: true, modeLabel: '官方托管 · 已开启', desc: '仅当粉丝在评论区主动 @ 账号时触发回复，绝不刷屏。' },
+        ],
+      });
+    }
+    if (path.startsWith('/api/ops/')) {
+      return jsonRes({ ok: true, demo: true, message: IS_EN ? 'Demo Mode: saved locally in browser.' : '在线演示模式：已在当前浏览器模拟执行 ✓' });
+    }
+    if (path === '/api/pipeline') {
+      return jsonRes({ ok: true, active: DB.topics.filter(t => !t.trash), archived: [] });
+    }
+    if (path === '/api/workflow/status') {
+      return jsonRes({ ok: true, active: null, weeklyGoal: 3, weeklyDone: 2, reachGoal30d: 1000000 });
+    }
+    if (path === '/api/inbox') {
+      return jsonRes({ ok: true, items: [] });
+    }
+
     return jsonRes({ ok: true, demo: true });
   };
+
+  // Prevent static demo EventSource 404 console spam
+  const RealES = window.EventSource;
+  if (typeof RealES === 'function') {
+    window.EventSource = function (url, opts) {
+      if (String(url || '').includes('/api/events')) {
+        return { addEventListener() {}, removeEventListener() {}, close() {}, readyState: 1 };
+      }
+      return new RealES(url, opts);
+    };
+  }
 })();

@@ -12,6 +12,7 @@
       if (t === 'dark' || t === 'light') document.documentElement.dataset.theme = t;
       else document.documentElement.dataset.theme = 'dark';
       var sp = new URLSearchParams(location.search);
+      if (sp.get('shot') === '1') document.documentElement.dataset.shot = '1';
       var ql = sp.get('lang');
       if (ql === 'en' || ql === 'zh') {
         var prev = localStorage.getItem('ps:lang');
@@ -29,9 +30,9 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600;700&family=Geist+Mono:wght@400;500;600&family=Noto+Sans+SC:wght@400;500;600;700;900&display=swap">
-  <link rel="stylesheet" href="static/css/tokens.css?v=9">
-  <link rel="stylesheet" href="static/css/layout.css?v=9">
-  <link rel="stylesheet" href="static/css/views.css?v=17">
+  <link rel="stylesheet" href="static/css/tokens.css?v=20261206">
+  <link rel="stylesheet" href="static/css/layout.css?v=20261206">
+  <link rel="stylesheet" href="static/css/views.css?v=20261206">
   <style>
     .demo-banner {
       position: sticky;
@@ -56,13 +57,15 @@
     .demo-banner button { background: none; border: 0; color: var(--ink-3); cursor: pointer; font-size: 12px; padding: 0; }
     .demo-banner button:hover { color: var(--ink); text-decoration: underline; }
     .top-dock { top: 38px !important; }
+    html[data-shot="1"] .demo-banner { display: none !important; }
+    html[data-shot="1"] .top-dock { top: 10px !important; }
   </style>
 </head>
 <body>
   <div class="demo-banner" id="demoBanner" role="region" aria-label="Demo Notice">
     <div class="demo-banner-l">
       <span class="demo-dot"></span>
-      <span id="demoNoticeText">这是一个在线演示 — 支持 12 平台按需勾选，你可以随意切换深浅色与体验 5 大工作台，所有改动仅保存在当前浏览器。</span>
+      <span id="demoNoticeText">这是一个在线演示 — 支持 12 平台按需勾选，你可以随意切换深浅色与体验 6 大工作台（中控/选题/剪辑/发布/运营/复盘），所有改动仅保存在当前浏览器。</span>
       <button type="button" id="demoResetBtn" onclick="window.PS && PS.resetDemo()">重置演示数据</button>
     </div>
     <div class="demo-banner-r">
@@ -78,7 +81,7 @@
 
   <script>
     if (window.__PS_DEMO_LANG === 'en') {
-      document.getElementById('demoNoticeText').textContent = 'Interactive Live Demo — 12 opt-in platforms, light/dark themes, and all 5 workbenches. All edits stay in your browser.';
+      document.getElementById('demoNoticeText').textContent = 'Interactive Live Demo — 12 opt-in platforms, light/dark themes, and all 6 workbenches. All edits stay in your browser.';
       document.getElementById('demoResetBtn').textContent = 'Reset Demo Data';
       document.getElementById('demoBackLink').textContent = '← Back to Site';
       document.getElementById('demoBackLink').href = '../en/';
@@ -90,16 +93,17 @@
     }
   </script>
 
-  <script src="demo-shim.js?v=20261125d"></script>
-  <script src="static/js/icons.js?v=20261125d"></script>
-  <script src="static/js/data.js?v=20261125d"></script>
-  <script src="static/js/i18n.js?v=20261125d"></script>
-  <script src="static/js/charts.js?v=20261125d"></script>
-  <script src="static/js/core.js?v=20261125d"></script>
-  <script src="static/js/pages-home.js?v=20261125d"></script>
-  <script src="static/js/pages-flow.js?v=20261125d"></script>
-  <script src="static/js/pages-ops.js?v=20261125d"></script>
-  <script src="static/js/pages-more.js?v=20261125d"></script>
+  <script src="demo-shim.js?v=20261206"></script>
+  <script src="static/js/icons.js?v=20261206"></script>
+  <script src="static/js/data.js?v=20261206"></script>
+  <script src="static/js/i18n.js?v=20261206"></script>
+  <script src="static/js/charts.js?v=20261206"></script>
+  <script src="static/js/core.js?v=20261206"></script>
+  <script src="static/js/ui-ux.js?v=20261206"></script>
+  <script src="static/js/pages-home.js?v=20261206"></script>
+  <script src="static/js/pages-flow.js?v=20261206"></script>
+  <script src="static/js/pages-ops.js?v=20261206"></script>
+  <script src="static/js/pages-more.js?v=20261206"></script>
   <script>
     if (window.PS && PS.initDemoLocale) PS.initDemoLocale();
     PS.boot();

@@ -19,15 +19,19 @@
   const NUM_RE = /(<a\b[^>]*>[\s\S]*?<\/a>|https?:\/\/[^\s<]+)|([$¥￥]\d[\d,.]*\+?|\d[\d,.]*\s*(?:万|亿)\+?|\d{1,3}(?:,\d{3})+\+?)/g;
   const bigNums = html => html.replace(NUM_RE, (m, keep, n) => keep ? m : `<b class="money-num">${n}</b>`);
 
-  function renderNewsletterReader(it, loading = false) {
+  function renderNewsletterReader(it, loading = false, hlStats = null) {
     if (!it) return '<p class="sub" style="padding:36px 0;text-align:center">点左边任意一条，在这里读全文。</p>';
     const meta = [it.author, it.site, cnMonthDay(it.day)].filter(Boolean).join(' · ');
+    const stats = Array.isArray(hlStats?.stats) ? hlStats.stats : [];
+    const statsHtml = stats.length
+      ? `<div class="money-stats" style="margin:10px 0 12px">${stats.map(s => `<div class="money-stat"><b>${PS.esc(s.value)}</b><span class="sub">${PS.esc(s.label)}</span></div>`).join('')}${hlStats?.unverified ? '<span class="pill" style="align-self:center;font-size:11px">原文注：自述 / 未经独立核验</span>' : ''}</div>`
+      : '';
     const deepHtml = it.deep
       ? `<div class="src-deep"><div class="src-full-h">深读</div><div class="src-md">${PS.md(it.deep)}</div></div>`
       : '';
     let origHtml = '';
     if (loading) {
-      origHtml = '<div class="src-notice">正在读取本地原文…</div>';
+      origHtml = PS.skeleton ? PS.skeleton('正在读取本地原文…', 4) : '<div class="src-notice">正在读取本地原文…</div>';
     } else if (it.original) {
       origHtml = `<div class="src-full-h">原文</div><div class="src-md">${PS.md(it.original)}</div>`;
     } else {
@@ -41,9 +45,10 @@
           <button class="btn primary s" type="button" id="addTopicBtn">+ 加入选题</button>
         </div>
       </div>
+      ${statsHtml}
       <div class="src-daily">
         ${it.group ? `<span class="src-cat-pill">${PS.esc(it.group)}</span>` : ''}
-        ${it.summary ? `<p>${PS.esc(it.summary)}</p>` : ''}
+        ${it.summary ? `<p>${bigNums(PS.esc(it.summary))}</p>` : ''}
       </div>
       ${deepHtml}
       ${origHtml}
@@ -181,9 +186,26 @@
 
     if (srcTab === 'newsletter' && iss && iss.parts?.length) {
       iss.parts.forEach(p => p.groups.forEach(g => g.items.forEach(it => flatItems.push(it))));
+      const highlights = Array.isArray(iss.highlights) ? iss.highlights : [];
+      const hlById = new Map(highlights.map(h => [h.id, h]));
       if (!srcItemId || !flatItems.some(x => x.id === srcItemId)) {
-        srcItemId = flatItems[0]?.id || '';
+        srcItemId = highlights[0]?.id || flatItems[0]?.id || '';
       }
+      const highlightHtml = highlights.length ? `
+        <div class="src-day" style="background:color-mix(in srgb,var(--accent-soft) 55%,var(--sunk));color:var(--accent)">💰 搞钱与增长亮点 ${highlights.length} 条</div>
+        ${highlights.map(h => `
+          <div class="src-row ${h.id === srcItemId ? 'on' : ''}" data-open="${PS.esc(h.id)}" style="border-left:3px solid var(--accent)">
+            <div class="row wrap" style="gap:5px;margin-bottom:4px">
+              ${(h.stats || []).map(s => `<span class="pill ${s.kind === 'money' ? 'hot' : 'accent'}" style="padding:1px 7px;font-size:11px;font-weight:700">${PS.esc(s.value)} ${PS.esc(s.label)}</span>`).join('')}
+              ${h.unverified ? '<span class="pill" style="padding:1px 6px;font-size:10px;opacity:.75">自述/未核验</span>' : ''}
+            </div>
+            <div><button class="src-t" type="button" data-open="${PS.esc(h.id)}">${PS.esc(h.title)}</button>${origLink(h.url)}</div>
+            <div class="src-meta" style="margin-top:2px">
+              <span class="sub">${PS.esc([h.group, h.author, h.site].filter(Boolean).join(' · '))}</span>
+            </div>
+          </div>
+        `).join('')}
+      ` : '';
       const listHtml = `
         <div class="src-issue-h">
           <div class="min0">
@@ -194,6 +216,7 @@
             ${(iss.days || [iss.day]).map(d => `<option value="${PS.esc(d)}" ${d === iss.day ? 'selected' : ''}>${PS.esc(d)}</option>`).join('')}
           </select>
         </div>
+        ${highlightHtml}
         ${iss.parts.map(p => `
           <div class="src-day">${PS.esc(p.name)} ${p.count} 条</div>
           ${p.groups.map(g => `
@@ -202,6 +225,7 @@
               <div class="src-row ${it.id === srcItemId ? 'on' : ''}" data-open="${PS.esc(it.id)}">
                 <div class="src-meta">
                   <span class="sub">${PS.esc([it.author, it.site].filter(Boolean).join(' · '))}</span>
+                  ${hlById.has(it.id) ? '<span class="pill hot" style="padding:1px 6px;font-size:10.5px">💰 亮点</span>' : ''}
                   ${it.hasDeep ? '<span class="pill info" style="padding:1px 6px;font-size:10.5px">深读</span>' : ''}
                 </div>
                 <div><button class="src-t" type="button" data-open="${PS.esc(it.id)}">${PS.esc(it.title)}</button>${origLink(it.url)}</div>
@@ -216,7 +240,7 @@
       const cached = cacheKey ? itemDetailCache.get(cacheKey) : null;
       body = `<div class="src-split" id="srcSplit">
         <div class="card flush src-list" id="srcList">${listHtml}</div>
-        <div class="card src-read" id="srcRead">${renderNewsletterReader(cached || activeBasic, !cached && !!activeBasic)}</div>
+        <div class="card src-read" id="srcRead">${renderNewsletterReader(cached || activeBasic, !cached && !!activeBasic, hlById.get(srcItemId))}</div>
       </div>`;
     } else if (srcTab === 'saved' && savedD && (savedD.cards?.length || savedD.items?.length)) {
       const cards = savedD.cards || [];
@@ -260,7 +284,7 @@
       };
 
       body = `
-        <p class="sub m0" style="margin-top:-8px">Park 亲手收藏、剪下、star 的，和 Pete 从里面挑出来的赚钱机会，一天一期。</p>
+        <p class="sub m0" style="margin-top:-8px">个人收藏、剪藏与商业机会卡，一天一期（来自本地 Obsidian 只读目录）。</p>
         <div class="src-split" id="srcSplit">
           <div class="card flush src-list" id="srcList">
             <div class="src-issue-h">
@@ -283,7 +307,16 @@
       const list = srcTab === 'obsidian' ? (PS.S.obsidianNotes || []) : (PS.S.sources[srcTab] || []);
       const cur = list[srcIdx] || list[0];
       const headTitle = srcTab === 'saved' ? '搞钱日报' : srcTab === 'obsidian' ? 'Obsidian 原始输出' : 'AI 日报';
-      body = `<div class="src-split" id="srcSplit">
+      if (!list.length) {
+        body = PS.previewCard({
+          badge: '示例预览 · 当前严格零假数据',
+          title: `本地暂未扫描到「${headTitle}」内容`,
+          desc: `请前往「系统」确认你的 Obsidian 目录（当前：${PS.S.settings.obsidianPath}）已正确挂载。接入后会自动按天聚合 AI 日报、搞钱机会卡与个人收藏。下方为接入后的效果预览图：`,
+          img: '/img/previews/topic.png',
+          primaryBtn: '<a class="btn primary s" href="#settings">去配置 Obsidian 目录 ›</a>',
+        });
+      } else {
+        body = `<div class="src-split" id="srcSplit">
         <div class="card flush src-list" id="srcList">
           <div class="src-issue-h">
             <div class="min0">
@@ -297,10 +330,11 @@
             </div>
             <div><button class="src-t" type="button" data-si="${i}">${PS.esc(it.title)}</button>${origLink(it.url)}</div>
             ${it.excerpt ? `<p class="src-x">${PS.esc(it.excerpt)}</p>` : ''}
-          </div>`).join('') || '<div style="padding:24px" class="sub">暂无内容</div>'}
+          </div>`).join('')}
         </div>
         <div class="card src-read" id="srcRead">${renderNoteReader(cur)}</div>
       </div>`;
+      }
     } else if (srcTab === 'materials') {
       body = `<div class="grid-3">${PS.S.sources.materials.map(m => `<div class="card stack tight">
         <span class="pill info" style="width:fit-content">${PS.esc(m.cat)}</span>
@@ -319,15 +353,15 @@
       <div class="ph">
         <div>
           <h1>找 · 日报与对标</h1>
-          <p>AI 日报、搞钱日报（Pete 机会卡 + 收藏）、开发日报与 Park 的对标，默认看最新一天，往期右上角切换。</p>
+          <p>AI 日报（顶部自动高亮钱与流量/用户增长数字）、开发日报、对标爆款与个人收藏，默认看最新一天。</p>
         </div>
         <div class="acts">
           <div class="seg">
             <button class="${srcTab === 'newsletter' ? 'on' : ''}" onclick="location.hash='#source/newsletter'">AI 日报 ${newsCount}</button>
-            <button class="${srcTab === 'saved' ? 'on' : ''}" onclick="location.hash='#source/saved'">搞钱日报 ${savedCount}</button>
             <button class="${srcTab === 'dev' ? 'on' : ''}" onclick="location.hash='#source/dev'">开发日报</button>
             <button onclick="location.hash='#feed'">对标爆款 ${PS.S.benchmarks?.total || ''}</button>
             <button onclick="location.hash='#materials'">素材库</button>
+            <button class="${srcTab === 'saved' ? 'on' : ''}" onclick="location.hash='#source/saved'">个人收藏 ${savedCount}</button>
           </div>
         </div>
       </div>
@@ -358,6 +392,7 @@
     };
 
     if (srcTab === 'newsletter' && iss && flatItems.length) {
+      const hlById = new Map((Array.isArray(iss.highlights) ? iss.highlights : []).map(h => [h.id, h]));
       let currentDetail = itemDetailCache.get(`${iss.day}:${srcItemId}`) || flatItems.find(x => x.id === srcItemId);
       let reqSeq = 0;
       const readBox = main.querySelector('#srcRead');
@@ -368,29 +403,30 @@
         const basic = flatItems.find(x => x.id === id);
         if (!basic) return;
         listBox.querySelectorAll('.src-row.on').forEach(el => el.classList.remove('on'));
-        listBox.querySelector(`.src-row[data-open="${id}"]`)?.classList.add('on');
+        listBox.querySelectorAll(`.src-row[data-open="${id}"]`).forEach(el => el.classList.add('on'));
         const ck = `${iss.day}:${id}`;
+        const hl = hlById.get(id);
         if (itemDetailCache.has(ck)) {
           currentDetail = itemDetailCache.get(ck);
-          readBox.innerHTML = renderNewsletterReader(currentDetail, false);
+          readBox.innerHTML = renderNewsletterReader(currentDetail, false, hl);
           readBox.scrollTop = 0;
           bindAddTopic(() => currentDetail);
           return;
         }
         const mine = ++reqSeq;
         currentDetail = basic;
-        readBox.innerHTML = renderNewsletterReader(basic, true);
+        readBox.innerHTML = renderNewsletterReader(basic, true, hl);
         readBox.scrollTop = 0;
         try {
           const detail = await PS.api('GET', `/api/source/newsletter/item?day=${encodeURIComponent(iss.day)}&id=${encodeURIComponent(id)}`);
           if (mine !== reqSeq) return;
           itemDetailCache.set(ck, detail);
           currentDetail = detail;
-          readBox.innerHTML = renderNewsletterReader(detail, false);
+          readBox.innerHTML = renderNewsletterReader(detail, false, hl);
           bindAddTopic(() => currentDetail);
         } catch (e) {
           if (mine !== reqSeq) return;
-          readBox.innerHTML = renderNewsletterReader(basic, false);
+          readBox.innerHTML = renderNewsletterReader(basic, false, hl);
           bindAddTopic(() => currentDetail);
         }
       };
@@ -466,9 +502,9 @@
   // ==================== 选题 · 爆款榜（#feed） & 拆解报告（#chai） ====================
   let feedScope = 'shared'; // shared | mine
 
-  // ==================== 选题 · 找：真实对标爆款库（002_对标内容 + 追踪账号 CDP 抓取 + 本地 Agent 拆解） ====================
+  // ==================== 选题 · 找：真实对标爆款库（002_对标内容 + 追踪账号每日抓取 + 本地 Agent 拆解） ====================
   let bmAuthor = '';
-  let bmSort = 'multiple';
+  let bmSort = 'latest';
   let bmSelId = '';
   const bmDetailCache = new Map();
 
@@ -598,7 +634,7 @@
         ${det.mainline ? `<div class="callout-warm" style="margin-top:14px"><b>主线：</b>${PS.esc(det.mainline)}</div>` : ''}
         ${det.whyHit ? `<div class="card stack tight" style="margin-top:12px;background:var(--sunk);border:0"><b style="font-size:13px">为什么爆</b><div class="md-body">${PS.md(det.whyHit)}</div></div>` : ''}
         ${renderStructured(det)}
-        <div class="md-body" style="margin-top:14px">${loading ? '<p class="sub">正在加载完整拆解与逐字稿…</p>' : PS.md(det.body || det.excerpt || '暂无正文')}</div>`;
+        <div class="md-body" style="margin-top:14px">${loading ? (PS.skeleton ? PS.skeleton('正在加载完整拆解与逐字稿…', 5) : '<p class="sub">正在加载完整拆解与逐字稿…</p>') : PS.md(det.body || det.excerpt || '暂无正文')}</div>`;
     };
 
     const listHtml = `
@@ -615,6 +651,7 @@
       ${items.map(it => `<div class="src-row ${it.id === bmSelId ? 'on' : ''}" data-bmid="${PS.esc(it.id)}">
         <div class="src-meta">
           ${it.multiple > 0 ? `<span class="pill ${it.multiple >= 3 ? 'accent' : ''}" style="padding:1px 7px;font-size:11px">${it.multiple}×</span>` : ''}
+          ${it.mainline ? '<span class="pill good" style="padding:1px 6px;font-size:10.5px">已拆解</span>' : ''}
           <span class="sub">${PS.esc(it.author)}${it.likes ? ` · 赞 ${PS.kfmt(it.likes)}` : ''}${it.published ? ` · ${it.published.slice(5)}` : ''}</span>
         </div>
         <div><button class="src-t" type="button" data-bmid="${PS.esc(it.id)}">${PS.esc(it.title)}</button>${origLink(it.url)}</div>
@@ -622,14 +659,19 @@
       </div>`).join('') || '<div style="padding:24px" class="sub">暂无对标内容，点右上角添加对标账号或配置 Obsidian 对标目录。</div>'}`;
 
     const trackedBar = (bm.tracked || []).length
-      ? `<div class="card row" style="padding:10px 14px;flex-wrap:wrap;gap:8px">
-          <span class="sub" style="font-size:12px;font-weight:600">已追踪主页：</span>
-          ${bm.tracked.map(acc => `<span class="pill" style="display:inline-flex;align-items:center;gap:6px;padding:3px 10px">
-            ${PS.plogo(acc.platform, 14)}<b>${PS.esc(acc.name)}</b>
+      ? `<div class="card row" style="padding:10px 14px;flex-wrap:wrap;gap:8px;align-items:center">
+          <span class="sub" style="font-size:12px;font-weight:600">每日追踪（${bm.tracked.length}）：</span>
+          ${bm.tracked.map(acc => `<span class="pill" style="display:inline-flex;align-items:center;gap:5px;padding:3px 9px">
+            ${PS.plogo(acc.platform, 14)}
+            ${acc.kind === 'teacher' ? '<span style="font-size:10px;padding:0 4px;border-radius:4px;background:var(--accent-soft);color:var(--accent);font-weight:700">老师</span>' : ''}
+            <b>${PS.esc(acc.name)}</b>
             <span class="sub" style="font-size:11px">${PS.esc(acc.last_fetched_at)}</span>
             <button type="button" class="link-muted" data-bm-fetch="${acc.id}" style="font-size:11.5px;color:var(--accent)">抓最新</button>
             <button type="button" class="link-muted" data-bm-del="${acc.id}" style="font-size:11px">×</button>
           </span>`).join('')}
+          <span class="grow"></span>
+          <button type="button" class="btn s" id="bmAutoTearBtn" title="只针对近 7 天新发布且未拆解的对标视频，自动转写并生成拆解报告">⚡ 自动拆解近 7 天新片</button>
+          <button type="button" class="btn s" id="bmSyncAllBtn">🔄 更新全部对标</button>
         </div>`
       : '';
 
@@ -647,11 +689,12 @@
             ${TEARDOWN_MODES.map(m => `<button class="${tdMode === m.id ? 'on' : ''}" data-tdm="${m.id}">${m.label}</button>`).join('')}
           </div>
           <div class="seg">
+            <button class="${bmSort === 'latest' ? 'on' : ''}" data-bms="latest">最新</button>
             <button class="${bmSort === 'multiple' ? 'on' : ''}" data-bms="multiple">按几倍平时</button>
             <button class="${bmSort === 'likes' ? 'on' : ''}" data-bms="likes">按点赞</button>
-            <button class="${bmSort === 'latest' ? 'on' : ''}" data-bms="latest">最新</button>
           </div>
           <button class="btn" id="bmAddAccBtn">+ 添加对标账号</button>
+          <button class="btn" id="bmUrlTearBtn">${PS.icon('spark', 'sm')}贴链接一键拆解</button>
           <button class="btn primary" id="bmNewTearBtn">${PS.icon('spark', 'sm')}AI 拆解新视频</button>
           <a class="btn" href="#source">回日报</a>
         </div>
@@ -836,26 +879,162 @@
       PS.pages.feed();
     });
 
+    main.querySelector('#bmAutoTearBtn')?.addEventListener('click', async e => {
+      const btn = e.currentTarget;
+      btn.disabled = true; btn.textContent = '自动转写拆解中…';
+      try {
+        const r = await PS.api('POST', '/api/benchmarks/auto-teardown?days=7&limit=5', {});
+        PS.S.benchmarks = r.benchmarks;
+        if (!r.candidates) {
+          PS.toast('近 7 天新发布对标均已拆解完成（无新增待拆） ✓', 'good');
+        } else {
+          PS.toast(`已自动转写并拆解 ${r.processedCount}/${r.candidates} 条近 7 天新片 ✓`, r.processedCount ? 'good' : 'warn');
+        }
+        PS.pages.feed();
+      } catch (err) {
+        btn.disabled = false; btn.textContent = '⚡ 自动拆解近 7 天新片';
+        PS.toast(err.message || '自动拆解失败', 'warn');
+      }
+    });
+
+    main.querySelector('#bmSyncAllBtn')?.addEventListener('click', async e => {
+      const btn = e.currentTarget;
+      btn.disabled = true; btn.textContent = '全量抓取中…';
+      try {
+        const r = await PS.api('POST', '/api/benchmarks/sync-all?force=true', {});
+        PS.S.benchmarks = r.benchmarks;
+        PS.toast(`已同步 ${r.synced}/${r.checked} 个账号，入库 ${r.fetchedTotal} 条作品${r.viralHits?.length ? `（发现 ${r.viralHits.length} 条 3× 爆款！）` : ''} ✓`, 'good');
+        PS.pages.feed();
+      } catch (err) {
+        btn.disabled = false; btn.textContent = '🔄 更新全部对标';
+        PS.toast(err.message || '批量抓取失败', 'warn');
+      }
+    });
+
     main.querySelector('#bmAddAccBtn').onclick = () => {
+      let resolvedCache = null;
       PS.modal({
-        title: '添加对标账号（支持专用 Chrome 抓取最新作品）',
+        title: '添加对标 / 老师账号（支持主页链接或单条视频自动反查作者）',
+        wide: true,
         body: `<div class="stack">
-          <div><label class="sub" style="display:block;margin-bottom:4px">博主昵称</label><input type="text" id="baName" placeholder="如 dontbesilent / 某科技博主"></div>
-          <div><label class="sub" style="display:block;margin-bottom:4px">平台</label><select id="baPlat"><option value="douyin">抖音</option><option value="bilibili">B 站</option><option value="youtube">YouTube</option><option value="xhs">小红书</option><option value="tiktok">TikTok</option></select></div>
-          <div><label class="sub" style="display:block;margin-bottom:4px">博主主页链接</label><input type="url" id="baUrl" placeholder="https://www.douyin.com/user/... 或 https://space.bilibili.com/..."></div>
+          <div class="callout-warm" style="font-size:13px;line-height:1.6">
+            <b>Topic Studio 同款智能识别：</b>直接粘贴抖音/小红书/B 站/YouTube/X 的<b>主页链接、手机整段分享口令，或任意一条视频链接</b>，自动识别作者 Profile 并纳入每日追踪。
+          </div>
+          <div class="row" style="gap:8px;align-items:flex-end">
+            <div class="grow">
+              <label class="sub" style="display:block;margin-bottom:4px">主页链接 / 分享口令 / 单条视频链接</label>
+              <input type="text" id="baInput" placeholder="https://www.douyin.com/video/... 或 https://v.douyin.com/... 或 @username">
+            </div>
+            <button type="button" class="btn" id="baResolveBtn" style="height:36px">自动识别作者</button>
+          </div>
+          <div id="baResolvedBox" class="sub" style="font-size:12px"></div>
+          <div class="row" style="gap:10px;flex-wrap:wrap">
+            <div class="grow" style="min-width:160px">
+              <label class="sub" style="display:block;margin-bottom:4px">博主昵称（识别后可微调）</label>
+              <input type="text" id="baName" placeholder="自动识别或手动填写">
+            </div>
+            <div style="min-width:120px">
+              <label class="sub" style="display:block;margin-bottom:4px">平台</label>
+              <select id="baPlat"><option value="douyin">抖音</option><option value="bilibili">B 站</option><option value="youtube">YouTube</option><option value="xhs">小红书</option><option value="x">X</option></select>
+            </div>
+            <div style="min-width:120px">
+              <label class="sub" style="display:block;margin-bottom:4px">账号角色</label>
+              <select id="baKind"><option value="benchmark">对标账号</option><option value="teacher">老师账号</option></select>
+            </div>
+          </div>
         </div>`,
-        foot: `<button class="btn" data-close>取消</button><button class="btn primary" id="baSave">添加并保存</button>`,
+        foot: `<button class="btn" data-close>取消</button><button class="btn primary" id="baSave">添加并每日追踪</button>`,
         onOpen(mb, close) {
-          mb.querySelector('#baSave').onclick = async () => {
+          const runResolve = async () => {
+            const raw = mb.querySelector('#baInput').value.trim();
+            if (!raw) return PS.toast('请先粘贴主页或视频链接', 'warn');
+            const btn = mb.querySelector('#baResolveBtn');
+            const box = mb.querySelector('#baResolvedBox');
+            btn.disabled = true; btn.textContent = '识别中…';
+            box.textContent = '正在展开短链 / 反查作者 Profile…';
+            try {
+              const r = await PS.api('POST', '/api/benchmarks/accounts/resolve', { input: raw });
+              resolvedCache = r;
+              if (r.name && !mb.querySelector('#baName').value.trim()) mb.querySelector('#baName').value = r.name;
+              if (r.platform) mb.querySelector('#baPlat').value = r.platform;
+              box.innerHTML = `<span class="pill good" style="font-size:11px">✓ 已识别${r.fromVideo ? '（从视频自动反查作者）' : ''}</span> <code class="mono" style="font-size:11.5px">${PS.esc(r.url)}</code>`;
+            } catch (err) {
+              resolvedCache = null;
+              box.innerHTML = `<span style="color:var(--warn)">${PS.esc(err.message || '识别失败')}</span>`;
+            } finally {
+              btn.disabled = false; btn.textContent = '自动识别作者';
+            }
+          };
+          mb.querySelector('#baResolveBtn').onclick = runResolve;
+          mb.querySelector('#baSave').onclick = async e => {
+            const btn = e.currentTarget;
+            const raw = mb.querySelector('#baInput').value.trim();
             const name = mb.querySelector('#baName').value.trim();
             const platform = mb.querySelector('#baPlat').value;
-            const url = mb.querySelector('#baUrl').value.trim();
-            if (!name || !url) return PS.toast('请填博主昵称和主页链接', 'warn');
-            const r = await PS.api('POST', '/api/benchmarks/accounts', { name, platform, url });
-            PS.S.benchmarks = r.benchmarks;
-            close();
-            PS.toast(`已添加对标账号「${name}」，点击「抓最新」即可抓取`, 'good');
-            PS.pages.feed();
+            const kind = mb.querySelector('#baKind').value;
+            if (!raw) return PS.toast('请粘贴主页链接或单条视频链接', 'warn');
+            btn.disabled = true; btn.textContent = '识别并保存中…';
+            try {
+              const r = await PS.api('POST', '/api/benchmarks/accounts', {
+                input: resolvedCache?.url || raw,
+                url: resolvedCache?.url || raw,
+                name: name || resolvedCache?.name || '',
+                platform: platform || resolvedCache?.platform || '',
+                kind,
+                followers: resolvedCache?.followers || 0,
+              });
+              PS.S.benchmarks = r.benchmarks;
+              close();
+              PS.toast(`已添加${kind === 'teacher' ? '老师' : '对标'}账号「${r.account.name}」并加入每日追踪 ✓`, 'good');
+              PS.pages.feed();
+            } catch (err) {
+              btn.disabled = false; btn.textContent = '添加并每日追踪';
+              PS.toast(err.message || '添加失败', 'warn');
+            }
+          };
+        },
+      });
+    };
+
+    main.querySelector('#bmUrlTearBtn').onclick = () => {
+      PS.modal({
+        title: '粘贴任意视频链接 → 自动抓字幕 + 7 角度拆解',
+        wide: true,
+        body: `<div class="stack">
+          <div class="callout-warm" style="font-size:13px">支持 YouTube / B 站 / 抖音 / X 链接：本机 <code>yt-dlp</code> 自动拉字幕（无字幕时自动走本机 Whisper 转写），再按当前拆解模式生成完整报告。</div>
+          <div><label class="sub" style="display:block;margin-bottom:4px">视频链接</label><input type="url" id="urlTearIn" placeholder="https://www.youtube.com/watch?v=... 或 https://www.bilibili.com/video/..."></div>
+          <div><label class="sub" style="display:block;margin-bottom:4px">拆解模式</label>
+            <select id="urlTearMode">${TEARDOWN_MODES.map(m => `<option value="${m.id}" ${m.id === tdMode ? 'selected' : ''}>${m.label}</option>`).join('')}</select>
+          </div>
+        </div>`,
+        foot: `<button class="btn" data-close>取消</button><button class="btn primary" id="urlTearRun">抓取字幕并拆解</button>`,
+        onOpen(mb, close) {
+          mb.querySelector('#urlTearRun').onclick = async e => {
+            const url = mb.querySelector('#urlTearIn').value.trim();
+            if (!url) return PS.toast('请先粘贴视频链接', 'warn');
+            const pickedMode = mb.querySelector('#urlTearMode').value;
+            e.currentTarget.disabled = true; e.currentTarget.textContent = '抓取字幕 & AI 拆解中…';
+            try {
+              const r = await PS.api('POST', '/api/benchmarks/from-url', {
+                url,
+                mode: pickedMode,
+                modules: pickedMode === 'custom' ? tdModules : null,
+                custom_prompt: pickedMode === 'custom' ? tdCustom : '',
+              });
+              PS.S.benchmarks = r.benchmarks;
+              bmSelId = r.id;
+              bmDetailCache.set(r.id, {
+                id: r.id, kind: 'db', title: r.fetched?.title || url, author: r.fetched?.author || 'AI 拆解',
+                platform: 'youtube', url, published: new Date().toISOString().slice(0, 10),
+                likes: 0, multiple: 0, mainline: r.mainline, whyHit: r.whyHit, body: r.body, structured: r.structured,
+              });
+              close();
+              PS.toast(`已从链接抓字幕并完成 ${r.mode} 拆解 ✓`, 'good');
+              PS.pages.feed();
+            } catch (err) {
+              PS.toast(err.message || '链接抓取或拆解失败', 'warn');
+              e.currentTarget.disabled = false; e.currentTarget.textContent = '抓取字幕并拆解';
+            }
           };
         },
       });
@@ -918,12 +1097,14 @@
 
   PS.pages.chai = function () { return PS.pages.feed(); };
 
-  // ==================== 视觉素材库（三大类：图片 / 视频动效 / 做视频） ====================
+  // ==================== 视觉素材库（四大类：图片 / 视频动效 / 做视频 / 视频案例） ====================
   let matKind = 'image';
   let matCat = '';
   let matQ = '';
   let matTopic = '';
   let matOffset = 0;
+  let matDensity = localStorage.getItem('ps:matDensity') || 'compact';
+  const MAT_PAGE_SIZE = 72;
 
   PS.pages.materials = async function (sub) {
     if (['image', 'motion', 'video', 'cases'].includes(sub)) {
@@ -931,22 +1112,25 @@
     }
     let data = PS.S.materials;
     try {
-      data = await PS.api('GET', `/api/materials?kind=${encodeURIComponent(matKind)}&cat=${encodeURIComponent(matCat)}&q=${encodeURIComponent(matQ)}&offset=${matOffset}&limit=48`);
+      data = await PS.api('GET', `/api/materials?kind=${encodeURIComponent(matKind)}&cat=${encodeURIComponent(matCat)}&q=${encodeURIComponent(matQ)}&offset=${matOffset}&limit=${MAT_PAGE_SIZE}`);
       PS.S.materials = data;
     } catch (e) {}
-    data = data || { kind: matKind, counts: { image: 0, motion: 0, video: 0, cases: 0, all: 0 }, total: 0, offset: 0, limit: 48, hasMore: false, categories: [], items: [] };
+    data = data || { kind: matKind, counts: { image: 0, motion: 0, video: 0, cases: 0, all: 0 }, total: 0, offset: 0, limit: MAT_PAGE_SIZE, hasMore: false, categories: [], items: [] };
     const counts = data.counts || { image: 0, motion: 0, video: 0, cases: 0, all: 0 };
     const totalAll = counts.all || (counts.image + counts.motion + counts.video + (counts.cases || 0));
     const fillVar = txt => {
       if (!matTopic.trim()) return txt || '';
       return String(txt || '').replace(/\{topic\}|\{script\}/g, matTopic.trim());
     };
+    const gridCls = matDensity === 'ultra' ? 'mat-grid ultra' : matDensity === 'large' ? 'mat-grid large' : 'mat-grid';
+    const pageNow = Math.floor((data.offset || 0) / MAT_PAGE_SIZE) + 1;
+    const pageTotal = Math.max(1, Math.ceil((data.total || 0) / MAT_PAGE_SIZE));
 
     const main = PS.shell('materials', [['剪辑工作台', '#cut'], ['视觉素材库', '#materials']], `
       <div class="ph">
         <div>
           <h1>视觉素材库（共 ${totalAll.toLocaleString()} 款）</h1>
-          <p>四大类全量即拿即用：图片风格（${counts.image}）、视频动效与场景卡（${counts.motion}）、做视频方法（${counts.video}）、真实爆款视频案例（${(counts.cases || 0).toLocaleString()}）。</p>
+          <p>四大类全量即拿即用：图片风格（${counts.image}）、视频动效与场景卡（${counts.motion}）、做视频模板（${counts.video}，悬停播样片）、真实爆款案例（${(counts.cases || 0).toLocaleString()}）。</p>
         </div>
         <div class="acts">
           <div class="seg" style="flex-wrap:wrap">
@@ -958,49 +1142,64 @@
         </div>
       </div>
 
-      <div class="card row" style="padding:10px 14px;flex-wrap:wrap;gap:10px">
-        <input type="search" id="matSearch" value="${PS.esc(matQ)}" placeholder="搜索风格名、作者、模型或关键词…" style="max-width:240px">
-        <input type="text" id="matTopicIn" value="${PS.esc(matTopic)}" placeholder="填入你的主题（自动替换提示词里的 {topic} / {script}）" class="grow" style="min-width:220px">
-        <span class="sub" style="font-size:12px">命中 ${data.total.toLocaleString()} 款 · 第 ${Math.floor((data.offset || 0) / 48) + 1} / ${Math.max(1, Math.ceil(data.total / 48))} 页</span>
+      <div class="card row" style="padding:9px 12px;flex-wrap:wrap;gap:8px">
+        <input type="search" id="matSearch" value="${PS.esc(matQ)}" placeholder="搜索风格名、作者、模型或关键词…" style="max-width:220px">
+        <input type="text" id="matTopicIn" value="${PS.esc(matTopic)}" placeholder="填入你的主题（自动替换提示词里的 {topic} / {script}）" class="grow" style="min-width:200px">
+        <div class="seg" id="matDensitySeg" title="切换每行缩略图密度">
+          <button type="button" class="${matDensity === 'ultra' ? 'on' : ''}" data-md="ultra">极密</button>
+          <button type="button" class="${matDensity === 'compact' ? 'on' : ''}" data-md="compact">紧凑</button>
+          <button type="button" class="${matDensity === 'large' ? 'on' : ''}" data-md="large">大图</button>
+        </div>
+        <span class="sub" style="font-size:12px;white-space:nowrap">命中 ${data.total.toLocaleString()} 款 · ${pageNow}/${pageTotal} 页</span>
       </div>
 
-      <div class="row" style="flex-wrap:wrap;gap:6px">
+      <div class="row" style="flex-wrap:wrap;gap:5px">
         <button class="pill ${!matCat ? 'accent' : ''}" data-mc="" style="cursor:pointer;border:0">全部</button>
-        ${(data.categories || []).slice(0, 22).map(c => `<button class="pill ${matCat === c.name ? 'accent' : ''}" data-mc="${PS.esc(c.name)}" style="cursor:pointer;border:0">${PS.esc(c.name)} ${c.count}</button>`).join('')}
+        ${(data.categories || []).slice(0, 24).map(c => `<button class="pill ${matCat === c.name ? 'accent' : ''}" data-mc="${PS.esc(c.name)}" style="cursor:pointer;border:0">${PS.esc(c.name)} ${c.count}</button>`).join('')}
       </div>
 
-      <div class="grid-3">
-        ${(data.items || []).map((it, idx) => `<div class="card stack tight" style="padding:12px">
-          ${it.video ? `<video src="${PS.esc(it.video)}" poster="${PS.esc(it.preview || '')}" muted loop playsinline preload="none" onmouseover="this.play()" onmouseout="this.pause()" style="width:100%;aspect-ratio:16/10;object-fit:cover;border-radius:9px;background:#141619"></video>`
-            : it.preview ? `<img src="${PS.esc(it.preview)}" alt="${PS.esc(it.name)}" loading="lazy" style="width:100%;aspect-ratio:16/10;object-fit:cover;border-radius:9px;background:var(--sunk)">`
-            : ''}
-          <div class="row" style="gap:6px">
-            <span class="pill" style="font-size:11px">${PS.esc(it.cat)}</span>
-            ${it.by ? `<span class="sub clip1" style="font-size:11px">${PS.esc(it.by)}</span>` : ''}
-          </div>
-          <b style="font-size:14.5px">${PS.esc(it.name)}</b>
-          ${it.en ? `<span class="sub mono clip1" style="font-size:11px">${PS.esc(it.en)}</span>` : ''}
-          <p class="sub m0" style="font-size:12.5px;line-height:1.5">${PS.esc(it.sum || it.fit || '')}</p>
-          <div class="row" style="margin-top:auto;padding-top:6px;gap:6px">
-            <button class="btn primary s" data-mcopy="${idx}">${PS.icon('copy', 'sm')}复制提示词</button>
-            <button class="btn s" data-mview="${idx}">看详情</button>
-            ${it.url ? `<a class="btn s" href="${PS.esc(it.url)}" target="_blank" rel="noopener">原帖 ↗</a>` : ''}
-          </div>
-        </div>`).join('') || '<div class="card sub">没有匹配的素材，换个关键词试试。</div>'}
+      <div class="${gridCls}">
+        ${(data.items || []).map((it, idx) => {
+          const mediaHtml = it.video
+            ? `<video src="${PS.esc(it.video)}${it.preview ? '' : '#t=0.5'}" ${it.preview ? `poster="${PS.esc(it.preview)}" preload="none"` : 'preload="metadata"'} muted loop playsinline onmouseover="this.play().catch(()=>{})" onmouseout="this.pause()"></video><span class="mat-play" aria-hidden="true">▶</span>`
+            : it.preview
+              ? `<img src="${PS.esc(it.preview)}" alt="${PS.esc(it.name)}" loading="lazy">`
+              : `<div class="mat-media-empty"><b>${PS.esc(it.name)}</b><span style="font-size:10px;opacity:.72">${PS.esc(it.en || it.cat)}</span></div>`;
+          return `<article class="mat-card">
+            <div class="mat-media" data-mview="${idx}" title="点击查看大图 / 播放完整样片">
+              ${mediaHtml}
+              <span class="mat-cat-badge">${PS.esc(it.cat)}</span>
+            </div>
+            <div class="mat-body">
+              <div class="mat-name clip1" data-mview="${idx}" title="${PS.esc(it.name + (it.en ? ' · ' + it.en : ''))}">${PS.esc(it.name)}</div>
+              <p class="mat-sum clip1" title="${PS.esc(it.sum || it.fit || '')}">${PS.esc(it.sum || it.fit || it.en || '')}</p>
+              <div class="mat-acts">
+                <button class="btn primary s grow" data-mcopy="${idx}">复制提示词</button>
+                <button class="btn s" data-mview="${idx}">详情</button>
+                ${it.url ? `<a class="btn s" href="${PS.esc(it.url)}" target="_blank" rel="noopener" title="打开原帖/仓库">↗</a>` : ''}
+              </div>
+            </div>
+          </article>`;
+        }).join('') || '<div class="card sub">没有匹配的素材，换个关键词试试。</div>'}
       </div>
 
-      ${data.total > 48 ? `<div class="row" style="justify-content:center;gap:10px;padding:12px 0">
+      ${data.total > MAT_PAGE_SIZE ? `<div class="row" style="justify-content:center;gap:10px;padding:10px 0">
         <button class="btn s" id="matPrev" ${matOffset <= 0 ? 'disabled' : ''}>‹ 上一页</button>
-        <span class="sub">第 ${Math.floor(matOffset / 48) + 1} / ${Math.max(1, Math.ceil(data.total / 48))} 页（共 ${data.total.toLocaleString()} 款）</span>
+        <span class="sub">第 ${pageNow} / ${pageTotal} 页（共 ${data.total.toLocaleString()} 款）</span>
         <button class="btn s" id="matNext" ${!data.hasMore ? 'disabled' : ''}>下一页 ›</button>
       </div>` : ''}
     `);
 
     main.querySelectorAll('[data-mk]').forEach(b => b.onclick = () => { matKind = b.dataset.mk; matCat = ''; matOffset = 0; PS.pages.materials(matKind); });
     main.querySelectorAll('[data-mc]').forEach(b => b.onclick = () => { matCat = b.dataset.mc; matOffset = 0; PS.pages.materials(matKind); });
+    main.querySelectorAll('[data-md]').forEach(b => b.onclick = () => {
+      matDensity = b.dataset.md;
+      try { localStorage.setItem('ps:matDensity', matDensity); } catch (_) {}
+      PS.pages.materials(matKind);
+    });
     main.querySelector('#matSearch').onkeydown = e => { if (e.key === 'Enter') { matQ = e.target.value; matOffset = 0; PS.pages.materials(matKind); } };
-    main.querySelector('#matPrev')?.addEventListener('click', () => { matOffset = Math.max(0, matOffset - 48); PS.pages.materials(matKind); });
-    main.querySelector('#matNext')?.addEventListener('click', () => { if (data.hasMore) { matOffset += 48; PS.pages.materials(matKind); } });
+    main.querySelector('#matPrev')?.addEventListener('click', () => { matOffset = Math.max(0, matOffset - MAT_PAGE_SIZE); PS.pages.materials(matKind); });
+    main.querySelector('#matNext')?.addEventListener('click', () => { if (data.hasMore) { matOffset += MAT_PAGE_SIZE; PS.pages.materials(matKind); } });
     main.querySelector('#matTopicIn').oninput = e => { matTopic = e.target.value; };
     main.querySelectorAll('[data-mcopy]').forEach(b => b.onclick = () => {
       const it = (data.items || [])[+b.dataset.mcopy];
@@ -1035,36 +1234,60 @@
   // ==================== 选题 · 写：选题池（#pool） → 骨架/写稿（#write） → 审稿（#audit） ====================
   PS.pages.pool = function () {
     const alive = PS.S.topics.filter(t => !t.trash);
+    const readyToShoot = alive.filter(t => !!t.final_at);
+    const drafts = alive.filter(t => !t.final_at);
     const trashed = PS.S.topics.filter(t => t.trash);
 
-    const main = PS.shell('pool', [['选题工作台', '#source'], ['选题池', '#pool']], `
+    const main = PS.shell('pool', [['选题工作台', '#source'], ['选题与写稿', '#pool']], `
       <div class="ph">
         <div>
-          <h1>选题池</h1>
-          <p>挑好要讲的题都放这里，点进去走「骨架 → 写稿 → 审稿 → 定稿」。</p>
+          <h1>选题与写稿</h1>
+          <p>每条视频就是一个产品（Item）：在这里立项写稿、审稿定稿；定稿后一键送去「开拍与剪辑」，不让半成品乱堆积。</p>
         </div>
       </div>
 
       <div class="card">
         <form class="row" id="quickAdd">
-          <input type="text" id="qaInput" class="grow" placeholder="自己有个题？写一句题目直接加进去…">
-          <button class="btn primary" type="submit">+ 加进去</button>
+          <input type="text" id="qaInput" class="grow" placeholder="有新选题？写一句题目直接立项进入生产线…">
+          <button class="btn primary" type="submit">+ 立项开写</button>
         </form>
       </div>
 
-      <div class="stack tight">
-        ${alive.map(t => `<div class="card row" style="padding:13px 16px">
+      ${readyToShoot.length ? `<div class="stack tight">
+        <div class="row" style="padding:2px 2px">
+          <b style="font-size:13.5px">已定稿 · 待开拍（${readyToShoot.length}）</b>
+          <span class="sub" style="font-size:12px">稿子已经敲定，随时照着提词器拍完导入剪辑</span>
+        </div>
+        ${readyToShoot.map(t => `<div class="card row" style="padding:13px 16px;gap:10px">
+          <span class="pill good">已定稿</span>
           <div class="min0 grow">
             <b style="font-size:14.5px">${PS.esc(t.title)}</b>
-            <div class="sub" style="margin-top:2px">停在「${t.stage}」 · 选题分 ${t.score}/15 · ${PS.esc(t.updated)}</div>
+            <div class="sub" style="margin-top:2px">定稿于 ${PS.esc((t.final_at || t.updated || '').slice(0, 16).replace('T', ' '))}</div>
           </div>
-          <button class="btn primary s" data-open-topic="${t.id}">写骨架 / 出稿 ›</button>
-          <button class="btn ghost s" data-trash="${t.id}">${PS.icon('trash', 'sm')}</button>
+          <button class="btn s" data-open-topic="${t.id}">看稿 / 微调</button>
+          <button class="btn primary s" data-shoot-topic="${t.id}">去开拍 / 剪辑 ›</button>
+          <button class="btn ghost s" data-trash="${t.id}" title="不做了，移出生产线">${PS.icon('trash', 'sm')}</button>
         </div>`).join('')}
+      </div>` : ''}
+
+      <div class="stack tight">
+        <div class="row" style="padding:2px 2px">
+          <b style="font-size:13.5px">草稿中 · 待写 / 待审（${drafts.length}）</b>
+          <span class="sub" style="font-size:12px">点进去完成「写稿 → 三路审稿 → 定稿」</span>
+        </div>
+        ${drafts.length ? drafts.map(t => `<div class="card row" style="padding:13px 16px;gap:10px">
+          <span class="pill info">${PS.esc(t.stage || '写稿')}</span>
+          <div class="min0 grow">
+            <b style="font-size:14.5px">${PS.esc(t.title)}</b>
+            <div class="sub" style="margin-top:2px">选题分 ${t.score}/15 · ${PS.esc(t.updated)}</div>
+          </div>
+          <button class="btn primary s" data-open-topic="${t.id}">继续写稿 ›</button>
+          <button class="btn ghost s" data-trash="${t.id}" title="不做了，移出生产线">${PS.icon('trash', 'sm')}</button>
+        </div>`).join('') : '<div class="card sub" style="padding:18px;text-align:center">当前没有进行中的草稿，上方输入一句话或在「日报 · 对标」里点「+ 加入选题」即可立项。</div>'}
       </div>
 
-      ${trashed.length ? `<details class="sub"><summary>回收站（${trashed.length} 条，保留 30 天）</summary>
-        <div class="stack tight" style="margin-top:8px">${trashed.map(t => `<div class="row card" style="padding:10px 14px"><span class="grow">${PS.esc(t.title)}</span><button class="btn s" data-res="${t.id}">恢复</button></div>`).join('')}</div>
+      ${trashed.length ? `<details class="sub"><summary>已移出 / 归档（${trashed.length} 条）</summary>
+        <div class="stack tight" style="margin-top:8px">${trashed.map(t => `<div class="row card" style="padding:10px 14px"><span class="grow">${PS.esc(t.title)}</span><button class="btn s" data-res="${t.id}">恢复到草稿</button></div>`).join('')}</div>
       </details>` : ''}
     `, 'narrow');
 
@@ -1072,26 +1295,57 @@
       e.preventDefault();
       const v = main.querySelector('#qaInput').value.trim();
       if (!v) return;
+      let created = null;
       try {
-        const created = await PS.api('POST', '/api/topics', { title: v, source_ref: '手动添加' });
+        created = await PS.api('POST', '/api/topics', { title: v, source_ref: '手动添加' });
         PS.S.topics.unshift(created);
       } catch {
-        PS.S.topics.unshift({ id: Date.now(), title: v, stage: '写', score: 13, updated: '刚刚', trash: false });
+        created = { id: Date.now(), title: v, stage: '写', score: 13, updated: '刚刚', trash: false };
+        PS.S.topics.unshift(created);
       }
       PS.save();
-      PS.toast('已写入选题池（SQLite）', 'good');
-      PS.pages.pool();
+      PS.toast('已立项，直接进入写稿工位 ✓', 'good');
+      if (created?.id) {
+        PS.selectTopicForWrite(created.id);
+        location.hash = `#write/${created.id}`;
+      } else {
+        PS.pages.pool();
+      }
     };
     main.querySelectorAll('[data-open-topic]').forEach(b => b.onclick = () => {
       const id = +b.dataset.openTopic;
       PS.selectTopicForWrite(id);
       location.hash = `#write/${id}`;
     });
+    main.querySelectorAll('[data-shoot-topic]').forEach(b => b.onclick = async () => {
+      const t = PS.selectTopicForWrite(+b.dataset.shootTopic);
+      if (t && PS.S.cutProject) {
+        const titleChanged = (PS.S.cutProject.title || '').trim() !== (t.title || '').trim();
+        if (PS.S.cutProject.id) {
+          const updated = await PS.api('PATCH', `/api/cut/${PS.S.cutProject.id}`, titleChanged ? { title: t.title, reset_media: true } : { title: t.title }).catch(() => null);
+          if (updated) PS.S.cutProject = { ...PS.S.cutProject, ...updated };
+        }
+        if (titleChanged) {
+          PS.S.cutProject.title = t.title;
+          PS.S.cutProject.sourceFile = '';
+          PS.S.cutProject.lines = [];
+          PS.S.cutProject.shots = [];
+          PS.S.cutProject.outputPath = '';
+          PS.S.cutProject.videoInfo = null;
+          PS.S.cutProject.hasRealTranscript = false;
+        }
+        PS.save();
+      }
+      cutStep = 'import';
+      location.hash = '#cut/import';
+    });
     main.querySelectorAll('[data-trash]').forEach(b => b.onclick = async () => {
       const id = +b.dataset.trash;
       const h = PS.S.topics.find(x => x.id === id);
       if (h) h.trash = true;
-      PS.api('PATCH', `/api/topics/${id}`, { trash: true }).catch(() => {});
+      await PS.api('POST', '/api/lifecycle/archive', { kind: 'topic', id, action: 'drop' }).catch(() =>
+        PS.api('PATCH', `/api/topics/${id}`, { trash: true }).catch(() => {})
+      );
       PS.save(); PS.pages.pool();
     });
     main.querySelectorAll('[data-res]').forEach(b => b.onclick = async () => {
@@ -1110,7 +1364,9 @@
     PS.S.script.id = t.id;
     PS.S.script.title = t.title || '';
     PS.S.script.body = t.body || '';
-    PS.S.script.audit = t.audit?.revised ? t.audit : { value: '', resonate: '', pace: '', revised: '' };
+    PS.S.script.audit = (t.audit && Array.isArray(t.audit.revised))
+      ? t.audit
+      : { value: '', resonance: '', rhythm: '', revised: [] };
     PS.S.cutProject.hooks = Array.isArray(t.hooks) ? [...t.hooks] : [];
     PS.S.cutProject.pickedHook = Number(t.picked_hook || 0);
     PS.save();
@@ -1128,7 +1384,8 @@
     const cp = PS.S.cutProject;
     const chars = (sc.body || '').replace(/\s/g, '').length;
 
-    const main = PS.shell('write', [['选题工作台', '#source'], ['选题池', '#pool'], ['骨架与写稿', '#write']], `
+    const main = PS.shell('write', [['选题工作台', '#source'], ['选题与写稿', '#pool'], ['写稿', '#write']], `
+      ${PS.itemPipelineBar('write', sc.title)}
       <div class="ph">
         <div>
           <h1>骨架与口播稿</h1>
@@ -1137,42 +1394,37 @@
         <div class="acts">
           <button class="btn" id="aiHooksBtn">${PS.icon('spark', 'sm')}用本机 AI 重写钩子</button>
           <button class="btn" id="openSaid">插入「我说过的话」</button>
-          <a class="btn primary" href="#audit">去审稿 ›</a>
         </div>
       </div>
 
       <div class="card stack">
         <b style="font-size:14px">① 挑一个开头钩子（单选）</b>
         <div class="stack tight">
-          ${cp.hooks.map((h, i) => `<label class="hook-opt ${cp.pickedHook === i ? 'on' : ''}">
+          ${(cp.hooks || []).length ? cp.hooks.map((h, i) => `<label class="hook-opt ${cp.pickedHook === i ? 'on' : ''}">
             <input type="radio" name="hk" value="${i}" ${cp.pickedHook === i ? 'checked' : ''}>
             <span style="font-size:13.5px">${PS.esc(h)}</span>
-          </label>`).join('')}
+          </label>`).join('') : '<div class="sub" style="font-size:12.5px">还没有开头钩子，点右上角「用本机 AI 重写钩子」一键生成 4 条。</div>'}
         </div>
       </div>
 
       <div class="card stack">
-        <div class="row">
+        <div class="row" style="gap:8px;flex-wrap:wrap">
           <b style="font-size:14px">② 口播全文</b>
           <span class="grow"></span>
+          <button class="btn s" id="aiDraftBtn">${PS.icon('spark', 'sm')}AI 一键扩写口播初稿</button>
           <button class="link-muted" id="openPrompter">打开提词器</button>
         </div>
-        <input type="text" id="scTitle" value="${PS.esc(sc.title)}" style="font-weight:700">
-        <textarea class="script-ed" id="scBody">${PS.esc(sc.body)}</textarea>
+        <input type="text" id="scTitle" value="${PS.esc(sc.title)}" style="font-weight:700" placeholder="输入本期选题标题…">
+        <textarea class="script-ed" id="scBody" placeholder="在这里写口播正文，或点上方「AI 一键扩写口播初稿」自动生成…">${PS.esc(sc.body)}</textarea>
         <div class="row">
           <button class="btn" id="saveSc">保存草稿</button>
           <span class="grow"></span>
-          <a class="btn primary" href="#audit">去审稿（三路诊断） ›</a>
+          <button class="btn primary" id="goAuditBtn">去审稿（三路诊断） ›</button>
         </div>
       </div>
     `, 'narrow');
 
-    main.querySelectorAll('input[name="hk"]').forEach(r => r.onchange = () => {
-      cp.pickedHook = +r.value;
-      PS.save();
-      PS.pages.write();
-    });
-    main.querySelector('#saveSc').onclick = async () => {
+    const persistDraft = async (silent = false) => {
       sc.title = main.querySelector('#scTitle').value.trim();
       sc.body = main.querySelector('#scBody').value;
       if (PS.S.activeTopicId) {
@@ -1181,8 +1433,41 @@
         await PS.api('PATCH', `/api/topics/${PS.S.activeTopicId}`, { title: sc.title, body: sc.body, picked_hook: cp.pickedHook }).catch(() => {});
       }
       PS.save();
-      PS.toast('草稿已写入本地 SQLite', 'good');
+      if (!silent) PS.toast('草稿已写入本地 SQLite', 'good');
     };
+
+    main.querySelectorAll('input[name="hk"]').forEach(r => r.onchange = () => {
+      cp.pickedHook = +r.value;
+      PS.save();
+      PS.pages.write();
+    });
+    main.querySelector('#saveSc').onclick = () => persistDraft(false);
+    main.querySelector('#goAuditBtn').onclick = async () => {
+      await persistDraft(true);
+      location.hash = '#audit';
+    };
+    main.querySelector('#aiDraftBtn')?.addEventListener('click', async e => {
+      const btn = e.currentTarget;
+      const old = btn.innerHTML;
+      const curTitle = main.querySelector('#scTitle').value.trim();
+      const curBody = main.querySelector('#scBody').value;
+      if (!curTitle) return PS.toast('请先填选题标题再扩写', 'warn');
+      btn.disabled = true; btn.textContent = 'AI 扩写初稿中…';
+      try {
+        const res = await PS.api('POST', '/api/ai/draft', { topic_id: PS.S.activeTopicId, title: curTitle, body: curBody });
+        if (res.body) {
+          sc.title = curTitle; sc.body = res.body;
+          const curT = PS.S.topics.find(x => x.id === PS.S.activeTopicId);
+          if (curT) { curT.title = curTitle; curT.body = res.body; }
+          PS.save();
+          PS.toast(`已由 ${res.backend}/${res.model} 扩写完整口播初稿 ✓`, 'good');
+          PS.pages.write(PS.S.activeTopicId);
+        }
+      } catch (err) {
+        PS.toast(err.message || '扩写失败', 'warn');
+        btn.disabled = false; btn.innerHTML = old;
+      }
+    });
     main.querySelector('#aiHooksBtn')?.addEventListener('click', async e => {
       const btn = e.currentTarget;
       btn.disabled = true; btn.textContent = '本机 AI 生成中…';
@@ -1228,34 +1513,55 @@
   };
 
   PS.pages.audit = function () {
-    const au = PS.S.script.audit;
+    const sc = PS.S.script || { title: '', body: '', audit: {} };
+    const au = (sc.audit && typeof sc.audit === 'object') ? sc.audit : {};
+    const revised = Array.isArray(au.revised) ? au.revised : [];
+    const valTxt = au.value || '';
+    const resTxt = au.resonance || au.resonate || '';
+    const rhyTxt = au.rhythm || au.pace || '';
+    const hasAudit = Boolean(revised.length || valTxt || resTxt || rhyTxt);
+    const chars = (sc.body || '').replace(/\s/g, '').length;
     const tagCls = { '新': 'tag-new', '改': 'tag-edit', '待填': 'tag-todo' };
-    const main = PS.shell('audit', [['选题工作台', '#source'], ['选题池', '#pool'], ['审稿 · 改写', '#audit']], `
+
+    const main = PS.shell('audit', [['选题工作台', '#source'], ['选题与写稿', '#pool'], ['审稿 · 改写', '#audit']], `
+      ${PS.itemPipelineBar('audit', sc.title)}
       <div class="ph">
         <div>
           <h1>改写 · 审稿单</h1>
-          <p>这一步用的方法：三路并行诊断（价值 · 共鸣 · 节奏 dbs-script-flow）</p>
+          <p>三路并行诊断（价值 · 共鸣 · 节奏） · 当前稿件：<b>${PS.esc(sc.title || '未命名选题')}</b>（${chars} 字）</p>
         </div>
         <div class="acts">
-          <button class="btn" id="runAiAudit">${PS.icon('spark', 'sm')}本机 AI 重审</button>
+          <button class="btn ${hasAudit ? '' : 'primary'}" id="runAiAudit">${PS.icon('spark', 'sm')}${hasAudit ? '本机 AI 重审' : '开始三路诊断'}</button>
           <a class="btn" href="#write">自己改</a>
-          <button class="btn primary" id="acceptAll">一键接受</button>
+          ${revised.length ? '<button class="btn primary" id="acceptAll">一键接受改写</button>' : ''}
         </div>
       </div>
 
-      <div class="card stack tight">
-        <div class="callout-warm">
-          <b>价值：</b>${PS.esc(au.value)}<br>
-          <b>共鸣：</b>${PS.esc(au.resonance)}<br>
-          <b>节奏：</b>${PS.esc(au.rhythm)}
+      ${hasAudit ? `
+        <div class="card stack tight">
+          <div class="callout-warm">
+            <b>价值：</b>${PS.esc(valTxt || '–')}<br>
+            <b>共鸣：</b>${PS.esc(resTxt || '–')}<br>
+            <b>节奏：</b>${PS.esc(rhyTxt || '–')}
+          </div>
         </div>
-      </div>
 
-      <div class="card stack">
-        ${au.revised.map(p => `<div style="line-height:1.85;font-size:14.5px;padding:8px 12px;border-radius:8px;background:${p.tag === '待填' ? 'var(--hot-soft)' : 'transparent'}">
-          ${p.tag !== '留' ? `<span class="${tagCls[p.tag]}">【${p.tag}】</span>` : ''}${PS.esc(p.text)}
-        </div>`).join('')}
-      </div>
+        <div class="card stack">
+          ${revised.length ? revised.map(p => `<div style="line-height:1.85;font-size:14.5px;padding:8px 12px;border-radius:8px;background:${p.tag === '待填' ? 'var(--hot-soft)' : 'transparent'}">
+            ${p.tag && p.tag !== '留' ? `<span class="${tagCls[p.tag] || ''}">【${PS.esc(p.tag)}】</span>` : ''}${PS.esc(p.text || '')}
+          </div>`).join('') : '<div class="sub">本次审稿未返回逐段改写建议，点右上角「本机 AI 重审」再试。</div>'}
+        </div>
+      ` : `
+        <div class="card stack" style="padding:26px 24px">
+          <b style="font-size:15.5px">这篇口播稿还没跑过三路诊断</b>
+          <p class="sub m0" style="line-height:1.6">AI 会从「价值密度 / 情绪共鸣 / 口语节奏」三条线同时挑毛病，并标出每一段是【留】、【改】、【新】还是【待填】。</p>
+          ${sc.body ? `<div style="padding:12px 14px;border-radius:10px;background:var(--sunk);font-size:13px;max-height:180px;overflow:auto;white-space:pre-wrap;line-height:1.6">${PS.esc(sc.body.slice(0, 600))}${sc.body.length > 600 ? '…' : ''}</div>` : '<div class="callout-warm">正文还是空的，建议先回「写稿」用 AI 扩写初稿，或者直接贴入你的口播文字后再来审稿。</div>'}
+          <div class="row" style="gap:8px;margin-top:4px">
+            <button class="btn primary" id="runAiAuditEmpty">${PS.icon('spark', 'sm')}立即运行三路并行诊断</button>
+            <a class="btn" href="#write">回写稿页补充正文</a>
+          </div>
+        </div>
+      `}
 
       <div class="row">
         <a class="link-muted" href="#write">‹ 回到骨架</a>
@@ -1264,26 +1570,68 @@
       </div>
     `, 'narrow');
 
-    main.querySelector('#runAiAudit')?.addEventListener('click', async e => {
-      const btn = e.currentTarget; btn.disabled = true; btn.textContent = '三路诊断中…';
+    const triggerAudit = async btn => {
+      if (!(sc.body || '').trim() && !(sc.title || '').trim()) {
+        return PS.toast('请先填写标题或口播正文再审稿', 'warn');
+      }
+      const old = btn.innerHTML;
+      btn.disabled = true; btn.textContent = '三路诊断中…';
       try {
-        const res = await PS.api('POST', '/api/ai/audit', { topic_id: PS.S.activeTopicId, title: PS.S.script.title, body: PS.S.script.body });
-        if (res.audit) { PS.S.script.audit = res.audit; PS.save(); PS.toast(`本机 ${res.backend}/${res.model} 三路审稿完成`, 'good'); PS.pages.audit(); }
-      } catch (err) { PS.toast(err.message, 'warn'); btn.disabled = false; btn.textContent = '本机 AI 重审'; }
-    });
-    main.querySelector('#acceptAll').onclick = async () => {
-      PS.S.script.body = au.revised.map(p => p.text).join('\n\n');
-      if (PS.S.activeTopicId) await PS.api('PATCH', `/api/topics/${PS.S.activeTopicId}`, { body: PS.S.script.body }).catch(() => {});
-      PS.save();
-      PS.toast('已采用改写版本并写入 SQLite', 'good');
+        const res = await PS.api('POST', '/api/ai/audit', { topic_id: PS.S.activeTopicId, title: sc.title, body: sc.body });
+        if (res.audit) {
+          PS.S.script.audit = res.audit;
+          const curT = PS.S.topics.find(x => x.id === PS.S.activeTopicId);
+          if (curT) curT.audit = res.audit;
+          PS.save();
+          PS.toast(`本机 ${res.backend}/${res.model} 三路审稿完成 ✓`, 'good');
+          PS.pages.audit();
+        }
+      } catch (err) {
+        PS.toast(err.message || '三路审稿失败', 'warn');
+        btn.disabled = false; btn.innerHTML = old;
+      }
     };
-    main.querySelector('#finalizeBtn').onclick = async () => {
-      const ep42 = PS.S.episodes.find(e => e.episode === 42);
-      if (ep42) ep42.finalAt = '今天';
-      if (PS.S.activeTopicId) await PS.api('PATCH', `/api/topics/${PS.S.activeTopicId}`, { body: PS.S.script.body, finalize: true }).catch(() => {});
+    main.querySelector('#runAiAudit')?.addEventListener('click', e => triggerAudit(e.currentTarget));
+    main.querySelector('#runAiAuditEmpty')?.addEventListener('click', e => triggerAudit(e.currentTarget));
+    main.querySelector('#acceptAll')?.addEventListener('click', async () => {
+      if (!revised.length) return PS.toast('请先运行三路诊断生成改写稿', 'warn');
+      PS.S.script.body = revised.map(p => p.text || '').filter(Boolean).join('\n\n');
+      if (PS.S.activeTopicId) {
+        const curT = PS.S.topics.find(x => x.id === PS.S.activeTopicId);
+        if (curT) curT.body = PS.S.script.body;
+        await PS.api('PATCH', `/api/topics/${PS.S.activeTopicId}`, { body: PS.S.script.body }).catch(() => {});
+      }
       PS.save();
-      PS.toast('稿子已定稿并落盘！正在进入剪辑台', 'good');
-      location.hash = '#done/105';
+      PS.toast('已采用改写版本并写入 SQLite ✓', 'good');
+      location.hash = '#write';
+    });
+    main.querySelector('#finalizeBtn').onclick = async () => {
+      if (PS.S.activeTopicId) {
+        await PS.api('PATCH', `/api/topics/${PS.S.activeTopicId}`, { title: sc.title, body: sc.body, finalize: true }).catch(() => {});
+      }
+      if (PS.S.cutProject && sc.title) {
+        const titleChanged = (PS.S.cutProject.title || '').trim() !== sc.title.trim();
+        const patch = titleChanged ? { title: sc.title, reset_media: true } : { title: sc.title };
+        if (PS.S.cutProject.id) {
+          const updated = await PS.api('PATCH', `/api/cut/${PS.S.cutProject.id}`, patch).catch(() => null);
+          if (updated) PS.S.cutProject = { ...PS.S.cutProject, ...updated };
+        }
+        if (titleChanged) {
+          PS.S.cutProject.title = sc.title;
+          PS.S.cutProject.sourceFile = '';
+          PS.S.cutProject.lines = [];
+          PS.S.cutProject.shots = [];
+          PS.S.cutProject.hookIdx = [];
+          PS.S.cutProject.dropIdx = [];
+          PS.S.cutProject.outputPath = '';
+          PS.S.cutProject.videoInfo = null;
+          PS.S.cutProject.hasRealTranscript = false;
+        }
+      }
+      cutStep = 'import';
+      PS.save();
+      PS.toast('稿子已定稿！先打开提词器拍完原片，再在下方导入剪辑 ✓', 'good');
+      location.hash = '#cut/import';
     };
   };
 
@@ -1347,15 +1695,37 @@
 
   PS.pages['cut-todo'] = function () {
     const finalized = PS.S.topics.filter(t => !t.trash && t.final_at);
-    PS.shell('cut-todo', [['剪辑工作台', '#cut'], ['待剪', '#cut-todo']], `
-      <div class="ph"><div><h1>待剪</h1><p>已定稿待剪辑的稿件，或直接进入剪辑台导入本地原片 / SRT。</p></div><div class="acts"><a class="btn primary" href="#cut">打开剪辑台 ›</a></div></div>
+    const main = PS.shell('cut-todo', [['剪辑工作台', '#cut'], ['待剪', '#cut-todo']], `
+      <div class="ph"><div><h1>待剪</h1><p>已定稿待拍 / 待剪辑的稿件，点右侧带着本期稿件进入「1 导入转写」。</p></div><div class="acts"><a class="btn primary" href="#cut/import">打开剪辑台 ›</a></div></div>
       <div class="stack tight">
         ${finalized.map(t => `<div class="card row" style="padding:13px 16px">
           <div class="min0 grow"><b>${PS.esc(t.title)}</b><div class="sub">定稿于 ${PS.esc((t.final_at || '').slice(0, 16).replace('T', ' '))}</div></div>
-          <a class="btn primary s" href="#cut">去剪这条 ›</a>
-        </div>`).join('') || `<div class="card row"><div class="min0 grow"><b>${PS.esc(PS.S.cutProject.title)}</b><div class="sub">原片：${PS.esc(PS.S.cutProject.sourceFile || '未导入')} · ${PS.esc(PS.S.cutProject.duration || '–')}</div></div><a class="btn primary s" href="#cut">进入剪辑台 ›</a></div>`}
+          <button type="button" class="btn primary s" data-cut-topic="${t.id}">去拍 / 去剪这条 ›</button>
+        </div>`).join('') || `<div class="card row"><div class="min0 grow"><b>${PS.esc(PS.S.cutProject.title)}</b><div class="sub">原片：${PS.esc(PS.S.cutProject.sourceFile || '未导入')} · ${PS.esc(PS.S.cutProject.duration || '–')}</div></div><a class="btn primary s" href="#cut/import">进入剪辑台 ›</a></div>`}
       </div>
     `, 'mid');
+    main.querySelectorAll('[data-cut-topic]').forEach(b => b.onclick = async () => {
+      const t = PS.selectTopicForWrite(+b.dataset.cutTopic);
+      if (t && PS.S.cutProject) {
+        const titleChanged = (PS.S.cutProject.title || '').trim() !== (t.title || '').trim();
+        if (PS.S.cutProject.id) {
+          const updated = await PS.api('PATCH', `/api/cut/${PS.S.cutProject.id}`, titleChanged ? { title: t.title, reset_media: true } : { title: t.title }).catch(() => null);
+          if (updated) PS.S.cutProject = { ...PS.S.cutProject, ...updated };
+        }
+        if (titleChanged) {
+          PS.S.cutProject.title = t.title;
+          PS.S.cutProject.sourceFile = '';
+          PS.S.cutProject.lines = [];
+          PS.S.cutProject.shots = [];
+          PS.S.cutProject.outputPath = '';
+          PS.S.cutProject.videoInfo = null;
+          PS.S.cutProject.hasRealTranscript = false;
+        }
+        PS.save();
+      }
+      cutStep = 'import';
+      location.hash = '#cut/import';
+    });
   };
 
   PS.pages.cut = function (sub) {
@@ -1366,11 +1736,18 @@
 
     const cp = PS.S.cutProject;
     const cutId = cp.id || 1;
+    // 若还没有导入任何原片或逐字稿，且用户没有手动强制停在某一步，自动落在「1 导入转写」
+    if (!sub && !cp.sourceFile && !(cp.lines || []).length && cutStep !== 'import') {
+      cutStep = 'import';
+    }
     const mode = cp.mode || 'rough';
     const dropIdx = Array.isArray(cp.dropIdx) ? cp.dropIdx : [];
     const hookIdx = Array.isArray(cp.hookIdx) ? cp.hookIdx : [];
     const pauseS = Number(cp.pauseS || 0.8);
     const env = PS.S.cutEnv || {};
+    const matchedTopic = (PS.S.topics || []).find(t => !t.trash && ((t.title || '').trim() === (cp.title || '').trim() || t.id === PS.S.activeTopicId));
+    const scriptBody = (matchedTopic?.body || PS.S.script?.body || '').trim();
+    const scriptChars = scriptBody.replace(/\s/g, '').length;
     const cutAg = PS.S.settings.cutAgentBackend && PS.S.settings.cutAgentBackend !== 'inherit'
       ? `${PS.S.settings.cutAgentBackend}${PS.S.settings.cutAgentModel ? ' / ' + PS.S.settings.cutAgentModel : ''}`
       : `跟随全局 (${PS.S.settings.aiBackend || 'gemini'})`;
@@ -1400,37 +1777,78 @@
     let body = '';
     if (cutStep === 'import') {
       const readyProjs = (PS.S.projects?.projects || []).filter(p => p.videoPath).slice(0, 6);
-      body = `<div class="stack">
-        <div class="card stack">
-          <div class="row" style="flex-wrap:wrap;gap:8px">
-            <b>导入本机原片 / 剪映 SRT（100% 本地处理，绝不上传云端）</b>
-            <span class="grow"></span>
-            <span class="pill ${env.ffmpeg ? 'good' : 'warn'}">ffmpeg ${env.ffmpeg ? '✓' : '缺失'}</span>
-            <span class="pill ${env.transcribe ? 'good' : 'warn'}">转写：${PS.esc(env.transcribe || '未安装')}</span>
+      body = `<div class="rev-2col">
+        <div class="stack">
+          <div class="card stack tight" style="background:linear-gradient(135deg,color-mix(in srgb,var(--accent-soft) 50%,var(--surface)),var(--surface));border-color:color-mix(in srgb,var(--accent) 28%,var(--line-soft))">
+            <div class="row" style="flex-wrap:wrap;gap:8px">
+              <span class="pill accent">这一步该准备什么？</span>
+              <b style="font-size:14px">${cp.sourceFile ? '已绑定原片，可以开始本机离线转写' : '先拍好一条口播原片（.mp4 / .mov），再在下方导入'}</b>
+              <span class="grow"></span>
+              ${scriptBody ? `<button type="button" class="btn primary s" id="cutOpenPrompter">${PS.icon('spark', 'sm')}还没拍？打开本期提词器（${scriptChars} 字）</button>` : ''}
+              <a class="btn s" href="#write">回写稿页 ›</a>
+            </div>
+            <div class="sub" style="font-size:12.5px;line-height:1.55">
+              <b>完整 3 步：</b>① 照着定稿录完口播原片 → ② 在下面选中原片，点「离线转写 + 标口误」→ ③ 进第 2 步删口误 / 排镜头表 → 第 3 步一键出片并自动入库发布台。
+            </div>
           </div>
-          <div class="sys-2col">
-            <div><label class="sub" style="display:block;margin-bottom:4px">视频标题（将用于生成统一工程目录名）</label><input type="text" id="ciTitle" value="${PS.esc(cp.title || '')}" placeholder="如：AI 时代怎么搭本地内容生产线"></div>
-            <div><label class="sub" style="display:block;margin-bottom:4px">本机原片路径（.mp4 / .mov）</label><input type="text" id="ciVideo" class="mono" value="${PS.esc(cp.sourceFile || '')}" placeholder="/Volumes/.../raw.mov 或 ~/Movies/.../raw.mp4"></div>
+
+          <div class="card stack">
+            <div class="row" style="flex-wrap:wrap;gap:8px">
+              <b>导入本机原片 / 剪映 SRT（100% 本地处理，绝不上传云端）</b>
+              <span class="grow"></span>
+              <span class="pill ${env.ffmpeg ? 'good' : 'warn'}">ffmpeg ${env.ffmpeg ? '✓' : '缺失'}</span>
+              <span class="pill ${env.transcribe ? 'good' : 'warn'}">转写：${PS.esc(env.transcribe || '未安装')}</span>
+            </div>
+            <div class="sys-2col">
+              <div><label class="sub" style="display:block;margin-bottom:4px">视频标题（将用于生成统一工程目录名）</label><input type="text" id="ciTitle" value="${PS.esc(cp.title || '')}" placeholder="如：AI 时代怎么搭本地内容生产线"></div>
+              <div>
+                <label class="sub" style="display:block;margin-bottom:4px">本机原片路径（.mp4 / .mov）</label>
+                <div class="row" style="gap:6px">
+                  <input type="text" id="ciVideo" class="mono grow" value="${PS.esc(cp.sourceFile || '')}" placeholder="点右侧选文件，或粘贴本地 .mp4 / .mov 路径">
+                  ${PS.isMacApp ? '<button type="button" class="btn s" id="pickVideoBtn">选文件…</button>' : ''}
+                </div>
+              </div>
+            </div>
+            <div>
+              <label class="sub" style="display:block;margin-bottom:4px">可选：剪映导出的 .srt 字幕路径（高级动效模式可直接毫秒级导入，免重新转写）</label>
+              <div class="row" style="gap:6px">
+                <input type="text" id="ciSrt" class="mono grow" value="${PS.esc(cp.srtPath || '')}" placeholder="留空则在下方点「本机 mlx-whisper 离线转写」">
+                ${PS.isMacApp ? '<button type="button" class="btn s" id="pickSrtBtn">选文件…</button>' : ''}
+              </div>
+            </div>
+            <div class="row" style="flex-wrap:wrap;gap:8px">
+              <button class="btn" id="ciLoadBtn">1. 校验并载入媒体</button>
+              <button class="btn primary" id="ciTranscribeBtn">${PS.icon('mic', 'sm')}2. 本机 ${PS.esc(env.transcribe || 'mlx-whisper')} 离线转写 + 标口误</button>
+              ${cp.hasRealTranscript || (cp.lines || []).length ? '<button class="btn" id="toPlanBtn">已有逐字稿 → 下一步 ›</button>' : ''}
+            </div>
+            ${cp.videoInfo ? `<div class="sub mono" style="font-size:12px">已识别视频：${cp.videoInfo.width}×${cp.videoInfo.height} · ${cp.videoInfo.fps}fps · ${cp.videoInfo.durationText} · ${cp.videoInfo.sizeMb} MB</div>` : ''}
           </div>
-          <div>
-            <label class="sub" style="display:block;margin-bottom:4px">可选：剪映导出的 .srt 字幕路径（高级动效模式可直接毫秒级导入，免重新转写）</label>
-            <input type="text" id="ciSrt" class="mono" value="${PS.esc(cp.srtPath || '')}" placeholder="留空则在下方点「本机 mlx-whisper 离线转写」">
-          </div>
-          <div class="row" style="flex-wrap:wrap;gap:8px">
-            <button class="btn" id="ciLoadBtn">1. 校验并载入媒体</button>
-            <button class="btn primary" id="ciTranscribeBtn">${PS.icon('mic', 'sm')}2. 本机 ${PS.esc(env.transcribe || 'mlx-whisper')} 离线转写 + 标口误</button>
-            ${cp.hasRealTranscript || (cp.lines || []).length ? '<button class="btn" id="toPlanBtn">已有逐字稿 → 下一步 ›</button>' : ''}
-          </div>
-          ${cp.videoInfo ? `<div class="sub mono" style="font-size:12px">已识别视频：${cp.videoInfo.width}×${cp.videoInfo.height} · ${cp.videoInfo.fps}fps · ${cp.videoInfo.durationText} · ${cp.videoInfo.sizeMb} MB</div>` : ''}
         </div>
 
-        ${readyProjs.length ? `<div class="card stack tight">
-          <div class="row"><b style="font-size:13.5px">快速从本地工程目录选一条视频试剪</b><span class="sub">扫描自 ${PS.esc(PS.S.projects?.root || '')}</span></div>
-          ${readyProjs.map((p, idx) => `<div class="row" style="padding:7px 0;border-top:1px solid var(--line-soft)">
-            <div class="min0 grow"><b style="font-size:13px">${PS.esc(p.name)}</b><div class="sub mono clip1" style="font-size:11px">${PS.esc(p.videoPath)}</div></div>
-            <button class="btn s" data-pick-proj="${idx}">填入路径</button>
-          </div>`).join('')}
-        </div>` : ''}
+        <div class="stack">
+          ${cp.sourceFile && (cp.sourceFile.includes('/') || cp.sourceFile.startsWith('~')) ? `
+            <div class="card stack tight">
+              <b style="font-size:13.5px">当前已选原片预览</b>
+              <div style="border-radius:10px;overflow:hidden;background:#0D0E10">
+                <video controls preload="metadata" style="width:100%;max-height:240px;display:block" src="/api/media/stream?path=${encodeURIComponent(cp.sourceFile)}"></video>
+              </div>
+              <div class="sub mono clip1" style="font-size:11.5px">${PS.esc(cp.sourceFile)}</div>
+            </div>
+          ` : `
+            <div class="card stack tight">
+              <b style="font-size:13.5px">当前未导入原片</b>
+              <p class="sub m0" style="font-size:12.5px;line-height:1.6">录完视频后在左侧选定 <code>.mp4 / .mov</code> 路径即可预览与离线转写。如果不想自己拍口播、只想做英文图文或纯文字，也可以直接去 <a href="#pub-pack">发布打包页 ›</a>。</p>
+            </div>
+          `}
+
+          ${readyProjs.length ? `<div class="card stack tight">
+            <div class="row"><b style="font-size:13.5px">快速从本地工程目录选一条视频试剪</b><span class="sub clip1" style="font-size:11.5px">${PS.esc(PS.S.projects?.root || '')}</span></div>
+            ${readyProjs.map((p, idx) => `<div class="row" style="padding:7px 0;border-top:1px solid var(--line-soft);gap:8px">
+              <div class="min0 grow"><b class="clip1" style="display:block;font-size:12.5px">${PS.esc(p.name)}</b><div class="sub mono clip1" style="font-size:11px">${PS.esc(p.videoPath)}</div></div>
+              <button class="btn s" data-pick-proj="${idx}">填入</button>
+            </div>`).join('')}
+          </div>` : ''}
+        </div>
       </div>`;
     } else if (cutStep === 'plan') {
       const lines = cp.lines || [];
@@ -1451,8 +1869,13 @@
           </div>
 
           <div class="card stack tight" style="max-height:62vh;overflow-y:auto">
+            ${cp.sourceFile && (cp.sourceFile.includes('/') || cp.sourceFile.startsWith('~')) ? `
+              <div style="margin-bottom:10px;border-radius:10px;overflow:hidden;background:#0D0E10">
+                <video id="cutPreviewVid" controls preload="metadata" style="width:100%;max-height:260px;display:block" src="/api/media/stream?path=${encodeURIComponent(cp.sourceFile)}"></video>
+              </div>
+            ` : ''}
             <div class="row" style="padding-bottom:8px;border-bottom:1px solid var(--line-soft)">
-              <b>逐字稿审阅（点右侧「剪/留」控制是否剪掉，点「Hook」把原话放到成片最前）</b>
+              <b>逐字稿审阅（点时间戳试听原片 · 点右侧「剪/留」控制剪辑 · 点「Hook」置顶开头）</b>
               <span class="grow"></span>
               <span class="sub" style="font-size:12px">已自动标出说错重来 / 语气词</span>
             </div>
@@ -1460,7 +1883,7 @@
               const dropped = dropIdx.includes(l.i);
               const hooked = hookIdx.includes(l.i);
               return `<div class="row" style="padding:7px 10px;border-radius:8px;background:${hooked ? 'var(--accent-soft)' : dropped ? 'var(--sunk)' : 'transparent'};opacity:${dropped ? '.52' : '1'};gap:8px;align-items:flex-start">
-                <span class="mono sub" style="font-size:11.5px;min-width:44px;margin-top:2px">${PS.esc(l.ts || '')}</span>
+                <button type="button" class="link-muted mono" data-seek="${Number(l.start || 0)}" title="跳转到该句试听" style="font-size:11.5px;min-width:48px;margin-top:2px;text-align:left">▶ ${PS.esc(l.ts || '00:00')}</button>
                 <div class="min0 grow" style="font-size:13.5px;line-height:1.55;${dropped ? 'text-decoration:line-through' : ''}">
                   ${l.cutReason ? `<span class="pill warn" style="padding:0 6px;font-size:10.5px;margin-right:5px">自动标剪：${PS.esc(l.cutReason)}</span>` : ''}
                   ${hooked ? '<span class="pill accent" style="padding:0 6px;font-size:10.5px;margin-right:5px">Hook</span>' : ''}
@@ -1516,8 +1939,9 @@
         </div>`;
       }
     } else {
-      const promptTxt = `按 ~/.park-studio/projects/EP${cp.episode}/worktable.json 里的 Hook（第 ${hookIdx.join('、') || '无'} 句）和 ${(cp.shots || []).length} 个动效镜头表，用 park-video-v2 剪辑 ${cp.sourceFile}（${cp.burnSubs ? '烧字幕' : '不烧字幕'}），成片输出到统一工程目录 final/上传/。`;
-      body = `<div class="stack" style="max-width:780px;margin:0 auto">
+      const hasSource = Boolean(cp.sourceFile && (cp.sourceFile.includes('/') || cp.sourceFile.startsWith('~')));
+      const promptTxt = `按 ~/.park-studio/projects/EP${cp.episode}/worktable.json 里的 Hook（第 ${hookIdx.join('、') || '无'} 句）和 ${(cp.shots || []).length} 个动效镜头表，用 park-video-v2 剪辑 ${cp.sourceFile || '<原片路径>'}（${cp.burnSubs ? '烧字幕' : '不烧字幕'}），成片输出到统一工程目录 final/上传/。`;
+      body = `<div class="rev-2col">
         <div class="card stack">
           <div class="row" style="flex-wrap:wrap;gap:8px">
             <b>${mode === 'rough' ? '一键粗剪渲染（ffmpeg 两遍 -16 LUFS 响度 + faststart 自动落盘）' : '高级动效渲染（导出 worktable.json + 一键后台触发独立剪辑 Agent）'}</b>
@@ -1527,27 +1951,61 @@
               <button class="${!cp.burnSubs ? 'on' : ''}" data-sub="0">不烧字幕</button>
             </div>
           </div>
-          <ul class="m0 sub" style="padding-left:18px;line-height:1.8;font-size:13px">
+          ${!hasSource ? `
+            <div class="callout-warm row" style="gap:10px;flex-wrap:wrap">
+              <div class="grow"><b>尚未导入本期原片</b>：请先回到「1 导入转写」选中你刚拍好的视频文件，再回到这里渲染出片。</div>
+              <button type="button" class="btn primary s" data-cs="import">← 回第 1 步导入原片</button>
+            </div>
+          ` : ''}
+          <ul class="m0 sub" style="padding-left:18px;line-height:1.85;font-size:13px">
             <li>原片：<code class="mono">${PS.esc(cp.sourceFile || '未导入')}</code></li>
             <li>前置 Hook：已选 <b>${hookIdx.length}</b> 句原话 · 剪掉 <b>${dropIdx.length}</b> 句口误/语气词 · 停顿阈值 <b>${pauseS}s</b></li>
-            <li>落盘目标：自动写入统一目录 <code class="mono">&lt;projectRoot&gt;/YYYY-MM-DD_${PS.esc((cp.title || '').slice(0, 20))}/final/上传/</code> 并载入发布工作台</li>
+            <li>镜头表：已排 <b>${(cp.shots || []).length}</b> 镜 · 逐字稿 <b>${(cp.lines || []).length}</b> 句</li>
+            <li>落盘目标：自动写入统一目录 <code class="mono">&lt;projectRoot&gt;/YYYY-MM-DD_${PS.esc((cp.title || '').slice(0, 24))}/final/上传/</code> 并载入发布工作台</li>
+            ${mode === 'motion' ? `<li>真执行权限：${PS.S.settings.cutAgentAllowExec ? '<span class="pill good" style="font-size:11px;padding:1px 7px">✓ 已授权（将由剪辑 Agent 直接渲染成片与封面）</span>' : '<span class="pill wait" style="font-size:11px;padding:1px 7px">仅只读规划</span> <a href="#settings" style="margin-left:6px">去系统页授权真剪辑 ›</a>'}</li>` : ''}
           </ul>
           <div class="row" style="flex-wrap:wrap;gap:8px">
-            <button class="btn primary" id="runRenderBtn">${PS.icon('film', 'sm')}${mode === 'rough' ? '一键开始粗剪渲染并落盘' : '一键触发独立剪辑 Agent 执行'}</button>
+            <button class="btn primary" id="runRenderBtn" ${!hasSource ? 'disabled title="请先在第 1 步导入原片"' : ''}>${PS.icon('film', 'sm')}${mode === 'rough' ? '一键开始粗剪渲染并落盘' : (PS.S.settings.cutAgentAllowExec ? '让剪辑 Agent 动手渲染动效成片' : '一键触发独立剪辑 Agent 规划')}</button>
             <button class="btn" id="dlSpec">导出 / 查看 worktable.json</button>
             <button class="btn" id="copyPrompt">${PS.icon('copy', 'sm')}复制指令备用</button>
           </div>
           <details><summary class="sub" style="font-size:12px;cursor:pointer">查看备用终端指令</summary><pre class="codebox" style="margin-top:8px">${PS.esc(promptTxt)}</pre></details>
         </div>
 
-        ${cp.outputPath ? `<div class="card row" style="border-color:var(--good)">
-          <div class="min0 grow"><b style="color:var(--good)">最新渲染成片已落盘</b><div class="sub mono clip1" style="font-size:12px">${PS.esc(cp.outputPath)}</div></div>
-          <a class="btn primary s" href="#pub-confirm">去发布工作台填表 ›</a>
-        </div>` : ''}
+        <div class="stack">
+          ${cp.outputPath ? `<div class="card stack tight" style="border-color:var(--good)">
+            <div class="row" style="flex-wrap:wrap;gap:6px">
+              <div class="min0 grow"><b style="color:var(--good)">最新渲染成片已落盘（可直接播放核对）</b><div class="sub mono clip1" style="font-size:11.5px">${PS.esc(cp.outputPath)}</div></div>
+              <a class="btn s" href="#pub-pack">挑标题 & 封面 ›</a>
+              <a class="btn primary s" href="#pub-confirm">去发布填表 ›</a>
+            </div>
+            <div style="border-radius:10px;overflow:hidden;background:#0D0E10">
+              <video controls preload="metadata" style="width:100%;max-height:320px;display:block" src="/api/media/stream?path=${encodeURIComponent(cp.outputPath)}&t=${Date.now()}"></video>
+            </div>
+          </div>` : hasSource ? `<div class="card stack tight">
+            <div class="row"><b style="font-size:13.5px">待渲染原片核对</b><span class="grow"></span><button type="button" class="btn ghost s" data-cs="import">更换原片</button></div>
+            <div style="border-radius:10px;overflow:hidden;background:#0D0E10">
+              <video controls preload="metadata" style="width:100%;max-height:260px;display:block" src="/api/media/stream?path=${encodeURIComponent(cp.sourceFile)}"></video>
+            </div>
+            <div class="sub" style="font-size:12px;line-height:1.55">确认这是本期要剪的视频后，点左侧主按钮出片；成片完成后会自动写入发布工作台，下一步直接挑 <b>6 动机标题 + 3 比例封面 + 12 平台适配文案</b>。</div>
+          </div>` : `<div class="card stack tight">
+            <b style="font-size:13.5px">渲染完成后将自动衔接下一关</b>
+            <ol class="m0 sub" style="padding-left:18px;line-height:1.85;font-size:12.5px">
+              <li>第 1 步导入你拍好的口播原片并离线转写；</li>
+              <li>第 2 步删掉口误 / 挑前置 Hook / 排动效镜头表；</li>
+              <li>第 3 步一键出片 → 自动送入 <b>发布打包页</b> 出 6 动机标题、3 比例封面与海外英文图文卡。</li>
+            </ol>
+            <div class="row" style="gap:8px;margin-top:4px">
+              <button type="button" class="btn primary s" data-cs="import">去第 1 步导入原片</button>
+              ${scriptBody ? '<button type="button" class="btn s" id="cutOpenPrompter">打开本期提词器开拍</button>' : ''}
+            </div>
+          </div>`}
+        </div>
       </div>`;
     }
 
     const main = PS.shell('cut', [['剪辑工作台', '#cut'], [`EP${cp.episode} · 剪辑`, '#cut']], `
+      ${PS.itemPipelineBar('cut', cp.title)}
       <div class="ph">
         <div>
           <h1>剪辑 · ${PS.esc(cp.title || '新建剪辑工程')}</h1>
@@ -1608,7 +2066,16 @@
     };
 
     main.querySelector('#clearCutJob')?.addEventListener('click', () => { cutActiveJob = null; PS.pages.cut(); });
-    main.querySelectorAll('[data-cs]').forEach(b => b.onclick = () => { cutStep = b.dataset.cs; PS.pages.cut(); });
+    main.querySelectorAll('[data-cs]').forEach(b => b.onclick = () => { cutStep = b.dataset.cs; PS.pages.cut(b.dataset.cs); });
+    main.querySelector('#cutOpenPrompter')?.addEventListener('click', () => {
+      if (!scriptBody) return PS.toast('当前选题还没有正文，请先回写稿页', 'warn');
+      PS.modal({
+        title: `全屏提词器 · ${cp.title || '本期口播稿'}`,
+        wide: true,
+        body: `<div class="prompter-screen">${PS.esc(scriptBody).replace(/\n/g, '<br><br>')}</div>`,
+        foot: `<button class="btn primary" data-close>拍完了，关闭并导入原片</button>`,
+      });
+    });
     main.querySelectorAll('[data-cmode]').forEach(b => b.onclick = async () => {
       cp.mode = b.dataset.cmode;
       await syncCutPatch({ mode: cp.mode });
@@ -1616,6 +2083,14 @@
     });
 
     // Step 1: 导入原片/SRT + 后台离线转写
+    main.querySelector('#pickVideoBtn')?.addEventListener('click', async () => {
+      const p = await PS.pickNativePath({ mode: 'file', exts: ['mp4', 'mov', 'mkv', 'm4v'] });
+      if (p) main.querySelector('#ciVideo').value = p;
+    });
+    main.querySelector('#pickSrtBtn')?.addEventListener('click', async () => {
+      const p = await PS.pickNativePath({ mode: 'file', exts: ['srt'] });
+      if (p) main.querySelector('#ciSrt').value = p;
+    });
     const readyProjs = (PS.S.projects?.projects || []).filter(p => p.videoPath).slice(0, 6);
     main.querySelectorAll('[data-pick-proj]').forEach(b => b.onclick = () => {
       const p = readyProjs[+b.dataset.pickProj];
@@ -1658,7 +2133,13 @@
     main.querySelector('#toPlanBtn')?.addEventListener('click', () => { cutStep = 'plan'; PS.pages.cut(); });
     main.querySelector('#toRenderBtn')?.addEventListener('click', () => { cutStep = 'render'; PS.pages.cut(); });
 
-    // Step 2: 删口误 / 勾 Hook / 停顿阈值 / 独立剪辑 Agent 排镜头
+    // Step 2: 删口误 / 勾 Hook / 停顿阈值 / 独立剪辑 Agent 排镜头 / 播放器点句跳秒
+    main.querySelectorAll('[data-seek]').forEach(btn => btn.onclick = () => {
+      const vid = main.querySelector('#cutPreviewVid');
+      if (!vid) return;
+      vid.currentTime = Math.max(0, Number(btn.dataset.seek || 0));
+      vid.play().catch(() => {});
+    });
     main.querySelectorAll('[data-hk]').forEach(el => el.onclick = async e => {
       e.stopPropagation();
       const i = +el.dataset.hk;

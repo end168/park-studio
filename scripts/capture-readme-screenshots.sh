@@ -33,6 +33,7 @@ MD
 
 # 写入干净的脱敏演示配置（零个人路径）
 cat > "$TMPDATA/config.yaml" <<YAML
+onboardingDone: true
 obsidianPath: "$TMPDATA/vault"
 projectRoot: "$TMPDATA/exports"
 aiBackend: "gemini-api"
@@ -64,13 +65,13 @@ shot() {
     --force-device-scale-factor=1.5 \
     --window-size="${w},${h}" --virtual-time-budget=4500 \
     --blink-settings=preferredColorScheme=1 \
-    --screenshot="$png" "http://127.0.0.1:$PORT/$hash" 2>/dev/null
+    --screenshot="$png" "http://127.0.0.1:$PORT/?nosse=1$hash" 2>/dev/null
   sips -s format jpeg -s formatOptions 86 "$png" --out "$jpg" >/dev/null
   echo "  ✓ $jpg ($(du -h "$jpg" | awk '{print $1}'))"
 }
 
 echo "==> 截取核心页面"
-shot "hero" "#pool" 1280 840
+shot "hero" "#dashboard" 1280 840
 shot "01-source" "#source" 1280 840
 shot "01-topics" "#pool" 1280 840
 shot "02-cut" "#cut" 1280 840
@@ -79,6 +80,7 @@ shot "04-review-empty" "#review" 1280 840
 shot "05-kb" "#kb" 1280 840
 shot "06-settings" "#settings" 1280 840
 shot "07-dashboard-full" "#dashboard" 1280 1600
+shot "08-ops" "#ops" 1280 840
 
 echo "==> 全部截图已输出到 $OUT"
 ls -lh "$OUT"

@@ -10,13 +10,28 @@
     const active = PS.activePlats();
     const okCount = active.filter(pid => PS.S.platformStatus[pid]?.state === 'ok').length;
     const warnPlats = active.filter(pid => PS.S.platformStatus[pid]?.state !== 'ok');
-    const curEp = PS.S.episodes[0];
+    const curEp = (PS.S.publishEpisodes && PS.S.publishEpisodes[0]) || (PS.S.episodes && PS.S.episodes[0]) || null;
 
-    const stChip = st => {
+    const stChip = (pid, st) => {
       if (st.disabled) return '<span class="pill">已停用</span>';
+      const wSync = PS.platSyncInfo(pid, 'works');
+      const fSync = PS.platSyncInfo(pid, 'followers');
+      if (wSync.status === 'error' || fSync.status === 'error') return '<span class="pill warn">⚠ 采集失败</span>';
       if (st.state === 'ok') return '<span class="pill good">✓ 已登录</span>';
       if (st.checkedAt === '未检查') return '<span class="pill">未检查</span>';
       return '<span class="pill wait">未登录</span>';
+    };
+
+    const capChips = st => {
+      const c = st.capabilities || {};
+      const tags = [];
+      if (c.publish !== false) tags.push('<span class="pill" style="font-size:10px;padding:0 5px">发布</span>');
+      if (c.followers !== false) tags.push('<span class="pill" style="font-size:10px;padding:0 5px">粉丝</span>');
+      if (c.works === false) tags.push('<span class="pill" style="font-size:10px;padding:0 5px;opacity:.65">暂不采作品</span>');
+      else if (c.worksTier === 'experimental') tags.push('<span class="pill wait" style="font-size:10px;padding:0 5px">作品(实验性)</span>');
+      else tags.push('<span class="pill good" style="font-size:10px;padding:0 5px">作品</span>');
+      if (c.retention) tags.push('<span class="pill accent" style="font-size:10px;padding:0 5px">2s·5s留存</span>');
+      return tags.join('');
     };
 
     const corePlats = PS.PLAT_ORDER.filter(pid => !['tiktok', 'instagram', 'threads', 'linkedin', 'meta'].includes(pid));
@@ -25,13 +40,22 @@
     const renderPlatRow = pid => {
       const p = PS.PLATFORMS[pid];
       const st = PS.S.platformStatus[pid] || { state: 'unknown', detail: '尚未检查', checkedAt: '未检查', disabled: false };
+      const wSync = PS.platSyncInfo(pid, 'works');
+      const fSync = PS.platSyncInfo(pid, 'followers');
+      const syncErr = wSync.status === 'error' ? wSync.detail : (fSync.status === 'error' ? fSync.detail : '');
+      const lastUpd = wSync.lastSuccessAt || fSync.lastSuccessAt || '';
+      const subTxt = st.disabled
+        ? '不体检、不发布、不采粉丝（点右侧可启用）'
+        : (syncErr
+          ? `⚠ ${syncErr}`
+          : `${st.detail} · 检查 ${PS.fmtRelTime(st.checkedAt)}${lastUpd ? ` · 数据更新 ${PS.fmtRelTime(lastUpd)}` : ' · 尚未采数'}`);
       return `<div class="prow ${st.disabled ? 'off' : ''}">
         ${PS.plogo(pid, 24)}
         <span class="pname">
-          ${p.name}
-          <span class="psub">${st.disabled ? '不体检、不发布、不采粉丝（点右侧可启用）' : `${PS.esc(st.detail)} · 上次检查 ${PS.esc(st.checkedAt)}`}</span>
+          <span class="row" style="gap:5px;flex-wrap:wrap"><b>${p.name}</b>${capChips(st)}</span>
+          <span class="psub" style="${syncErr ? 'color:var(--warn)' : ''}">${PS.esc(subTxt)}</span>
         </span>
-        ${stChip(st)}
+        ${stChip(pid, st)}
         ${st.disabled ? '' : `<button class="btn s" data-doc="${pid}">检查</button>`}
         ${st.disabled ? '' : `<button class="btn s" data-login="${pid}">${st.state === 'ok' ? '打开后台' : '去登录'}</button>`}
         <button class="btn s" data-tog="${pid}">${st.disabled ? '启用' : '停用'}</button>
@@ -47,7 +71,7 @@
         <div class="acts">
           <button class="btn" id="btnOnboardingTop">${PS.icon('spark', 'sm')}选平台引导</button>
           <a class="btn" href="#position">${PS.icon('star', 'sm')}我的定位</a>
-          <a class="btn" href="#releases">${PS.icon('spark', 'sm')}上新 · v0.3.0</a>
+          <a class="btn" href="#releases">${PS.icon('spark', 'sm')}上新 · v0.5.0</a>
           <a class="btn" href="https://github.com/zinan92/park-studio/issues" target="_blank" rel="noopener">GitHub Issues ↗</a>
         </div>
       </div>
@@ -84,11 +108,12 @@
           <button class="btn primary" id="btnDocAll">${PS.icon('check', 'sm')}全部检查</button>
           <button class="btn" id="btnLoginAll">${PS.icon('chrome', 'sm')}打开全部登录页</button>
           <button class="btn" id="btnOnboarding">${PS.icon('spark', 'sm')}按需重选平台</button>
-          <button class="btn" id="btnSyncCur">取「${PS.esc(curEp.nick)}」的链接</button>
+          ${curEp ? `<button class="btn" id="btnSyncCur">取「${PS.esc(curEp.nick)}」的链接</button>` : ''}
           <button class="btn" id="btnMetrics">采流量</button>
           <button class="btn" id="btnFollowers">采粉丝</button>
-          ${s.siteEnabled ? '<button class="btn" id="btnSyncSite">同步知识站数据</button>' : ''}
+          ${s.siteUrl ? '<a class="btn" href="#site">个人网站</a>' : ''}
         </div>
+        ${PS.syncAlertBanner(active)}
         <div>
           ${corePlats.map(renderPlatRow).join('')}
         </div>
@@ -99,6 +124,27 @@
           </div>
           ${globalPlats.map(renderPlatRow).join('')}
         </div>
+        ${(() => {
+          const dyCli = PS.S.cliAdapters?.douyin || null;
+          const badge = !dyCli
+            ? '<span class="pill">未检测</span>'
+            : (dyCli.ready
+              ? '<span class="pill good">✓ 官方 CLI 已就绪</span>'
+              : (dyCli.installed ? '<span class="pill wait">已安装 · 待扫码</span>' : '<span class="pill">未安装</span>'));
+          return `<div style="border-top:1px solid var(--line-soft);padding-top:12px" class="row" data-cli-box>
+            <div class="grow min0">
+              <div class="row" style="gap:8px;flex-wrap:wrap">
+                <b style="font-size:13px">官方平台 CLI 通道（优先官方 CLI · 自动融合 CDP 深度留存）</b>
+                ${badge}
+                ${dyCli?.version ? `<span class="pill mono" style="font-size:10.5px">${PS.esc(dyCli.version)}</span>` : ''}
+              </div>
+              <div class="sub" style="font-size:12px;margin-top:3px">${PS.esc(dyCli?.hint || '抖音官方 douyin-open-cli 就绪后，评论雷达、AI 分身、粉丝与投稿优先走官方通道；专用 Chrome 在线时自动补全播放与 2s/5s 留存')}</div>
+            </div>
+            <button class="btn s" id="btnCliRefresh">刷新状态</button>
+            <button class="btn primary s" id="btnDyCliLogin">${dyCli?.ready ? '重新扫码授权' : '扫码连接抖音 CLI'}</button>
+            <a class="btn s" href="#ops">打开运营雷达 ›</a>
+          </div>`;
+        })()}
       </section>
 
       <div class="sys-sec">
@@ -150,8 +196,20 @@
             <button type="button" class="btn s" id="testAiBtn">${PS.icon('spark', 'sm')}测试 AI 连通性</button>
             <span class="sub" id="testAiStatus" style="font-size:12px">切换引擎或填写 API Key 后可立即验证是否可用</span>
           </div>
-          <div><label class="sub" style="display:block;margin-bottom:4px">Obsidian 知识库根目录（只读 · <a href="#kb">去选接入文件夹 ›</a>）</label><input type="text" id="obPath" value="${PS.esc(s.obsidianPath)}"></div>
-          <div><label class="sub" style="display:block;margin-bottom:4px">统一视频工程根目录（定稿自动建目录 / 打包自动扫描）</label><input type="text" id="projRootIn" value="${PS.esc(s.projectRoot || '~/Movies/ParkStudio')}"></div>
+          <div>
+            <label class="sub" style="display:block;margin-bottom:4px">Obsidian 知识库根目录（只读 · <a href="#kb">去选接入文件夹 ›</a>）</label>
+            <div class="row" style="gap:6px">
+              <input type="text" id="obPath" class="grow" value="${PS.esc(s.obsidianPath)}">
+              ${PS.isMacApp ? '<button type="button" class="btn s" id="pickObBtn">选文件夹…</button>' : ''}
+            </div>
+          </div>
+          <div>
+            <label class="sub" style="display:block;margin-bottom:4px">统一视频工程根目录（定稿自动建目录 / 打包自动扫描）</label>
+            <div class="row" style="gap:6px">
+              <input type="text" id="projRootIn" class="grow" value="${PS.esc(s.projectRoot || '~/Movies/ParkStudio')}">
+              ${PS.isMacApp ? '<button type="button" class="btn s" id="pickProjBtn">选文件夹…</button>' : ''}
+            </div>
+          </div>
         </div>
 
         <div class="card stack">
@@ -176,7 +234,31 @@
           <div><label class="sub" style="display:block;margin-bottom:4px">本地语音转写引擎（原片转带时间戳逐字稿）</label>
             <select id="trEng"><option value="mlx-whisper" ${s.transcribeEngine === 'mlx-whisper' ? 'selected' : ''}>mlx-whisper（Apple Silicon 极速本机）</option><option value="faster-whisper" ${s.transcribeEngine === 'faster-whisper' ? 'selected' : ''}>faster-whisper（macOS / Windows 通用）</option></select>
           </div>
-          <div><button class="btn s primary" id="saveAiCfg">保存 AI 与目录配置并重扫 Obsidian</button></div>
+          <label class="row" style="gap:8px;padding:9px 11px;border-radius:9px;background:var(--sunk);cursor:pointer;font-size:12.5px">
+            <input type="checkbox" id="cutAllowExecIn" ${s.cutAgentAllowExec ? 'checked' : ''} style="accent-color:var(--accent)">
+            <span><b>授权剪辑 Agent 真执行模式</b>（允许在当前期次工程目录内跑动效剪辑与封面脚本）</span>
+          </label>
+          <div class="row" style="gap:8px;flex-wrap:wrap">
+            <button class="btn s primary" id="saveAiCfg">保存 AI 与目录配置并重扫 Obsidian</button>
+            <button class="btn s" id="btnCheckDeps">检查 / 一键安装依赖（FFmpeg · Whisper · yt-dlp）</button>
+          </div>
+        </div>
+
+        <div class="card stack">
+          <div class="card-h">
+            <h3>🤖 外部 Agent MCP 接入（边聊边操控面板）</h3>
+            <span class="pill good">● 10 个 MCP Tools · SSE 实时联动</span>
+          </div>
+          <p class="sub m0" style="font-size:12.5px;line-height:1.6">
+            接入后，你可以直接在 <b>Antigravity / Claude Code / Codex</b> 里用自然语言驱动 Park Studio：读 KPI 与当前进度、接管录好的原片（转写 / A-B roll / 前 3 秒 Hook / 6 动机标题）、按轻/中/重动效出片做封面、自动填表，本桌面窗口会通过 SSE 实时同步弹出预览。
+          </p>
+          <div class="row" style="gap:8px;flex-wrap:wrap">
+            <button type="button" class="btn primary s" data-mcp-install="antigravity">一键接入 Antigravity</button>
+            <button type="button" class="btn s" data-mcp-install="claude">一键接入 Claude Code</button>
+            <button type="button" class="btn s" data-mcp-install="codex">一键接入 Codex</button>
+            <button type="button" class="btn s" id="btnCopyMcpJson">复制 MCP JSON 配置</button>
+          </div>
+          <div class="sub mono" style="font-size:11.5px">命令行也可运行：<code>park-studio mcp install antigravity</code> / <code>park-studio mcp config</code></div>
         </div>
 
         <div class="card stack">
@@ -207,10 +289,13 @@
               <dt>每天 10:00</dt><dd>采集全平台粉丝与已发作品流量，生成当日快照供同龄复盘</dd>
             </dl>
           </div>
-          <div class="row" style="border-top:1px solid var(--line-soft);padding-top:10px">
+          <div class="row" style="border-top:1px solid var(--line-soft);padding-top:10px;flex-wrap:wrap;gap:8px">
+            <button class="btn s" id="btnExportCookies">导出 Cookies（迁移到新电脑）</button>
+            <button class="btn s" id="btnImportCookies">导入旧电脑 Cookies</button>
+            <span class="grow"></span>
             <button class="btn danger s" id="resetDemo">重置本地浏览器缓存</button>
-            <span class="sub">不删除 SQLite 数据库与 Obsidian 文件</span>
           </div>
+          <div class="sub" style="font-size:11.5px">跨 Mac 迁移说明：直接复制 chrome-profile 文件夹会因 macOS Keychain 密钥不同导致 Cookies 失效；请用「导出 / 导入 Cookies」或命令行 <code class="mono">park-studio cookies export/import</code> 安全迁移。</div>
         </div>
       </section>
 
@@ -279,7 +364,7 @@
       PS.pages.settings();
     });
 
-    main.querySelector('#btnSyncCur').onclick = e => runBtn(e.currentTarget, '正在扫描后台链接…', async () => {
+    main.querySelector('#btnSyncCur')?.addEventListener('click', e => runBtn(e.currentTarget, '正在扫描后台链接…', async () => {
       const pe = (PS.S.publishEpisodes || [])[0];
       if (!pe) return PS.toast('暂无发布期次', 'warn');
       let hits = 0;
@@ -293,6 +378,37 @@
       }
       PS.toast(hits ? `已自动取回 ${hits} 个平台作品链接` : '扫描完毕，暂未发现新回填链接', hits ? 'good' : 'warn');
       PS.pages.settings();
+    }));
+    main.querySelector('#btnExportCookies')?.addEventListener('click', e => runBtn(e.currentTarget, '导出中…', async () => {
+      const res = await PS.api('POST', '/api/chrome/cookies/export', {});
+      applySysRes(res);
+      PS.toast(`已导出 ${res.count} 条 Cookies（${res.domainsCount} 域名）-> ${res.path}`, 'good');
+      PS.pages.settings();
+    }));
+    main.querySelector('#btnImportCookies')?.addEventListener('click', () => {
+      PS.modal({
+        title: '导入旧电脑导出的 Cookies JSON',
+        body: `<div class="stack">
+          <p class="sub m0">在旧电脑运行 <code class="mono">park-studio cookies export ~/Desktop/cookies.json</code>（或在旧电脑系统页点「导出 Cookies」），把文件 AirDrop 到这台电脑后填下面路径：</p>
+          <input type="text" id="ckPathIn" class="mono" placeholder="~/Desktop/cookies.json 或 ~/.park-studio/cookies-export.json">
+        </div>`,
+        foot: `<button class="btn" data-close>取消</button><button class="btn primary" id="ckImpGo">注入本机专用 Chrome</button>`,
+        onOpen(mb, close) {
+          mb.querySelector('#ckImpGo').onclick = async () => {
+            const p = mb.querySelector('#ckPathIn').value.trim();
+            if (!p) return PS.toast('请先填写 Cookie JSON 文件路径', 'warn');
+            try {
+              const res = await PS.api('POST', '/api/chrome/cookies/import', { path: p });
+              applySysRes(res);
+              close();
+              PS.toast(`已注入 ${res.imported} 条 Cookies（跳过 ${res.failed} 条），点「全部检查」验证登录态 ✓`, 'good');
+              PS.pages.settings();
+            } catch (err) {
+              PS.toast(err.message || '导入失败', 'warn');
+            }
+          };
+        },
+      });
     });
     main.querySelector('#btnLaunchd')?.addEventListener('click', e => runBtn(e.currentTarget, '生成中…', async () => {
       const res = await PS.api('POST', '/api/daemon/install-launchd', {});
@@ -315,6 +431,29 @@
     });
     main.querySelector('#btnSyncSite')?.addEventListener('click', () => {
       PS.toast(`已检查 ${s.siteName} 站点配置`, 'good');
+    });
+    main.querySelectorAll('[data-mcp-install]').forEach(b => b.onclick = async e => {
+      const target = b.dataset.mcpInstall;
+      const btn = e.currentTarget;
+      const old = btn.textContent;
+      btn.disabled = true; btn.textContent = '写入配置中…';
+      try {
+        const res = await PS.api('POST', '/api/mcp/install', { target });
+        PS.toast(`已注册 park-studio MCP 到 ${res.target}（${res.path}），重启客户端生效 ✓`, 'good');
+      } catch (err) {
+        PS.toast(err.message || 'MCP 写入失败', 'warn');
+      } finally {
+        btn.disabled = false; btn.textContent = old;
+      }
+    });
+    main.querySelector('#btnCopyMcpJson')?.addEventListener('click', async () => {
+      try {
+        const res = await PS.api('GET', '/api/mcp/config');
+        await navigator.clipboard?.writeText(res.jsonSnippet || '');
+        PS.toast(`已复制 Park Studio MCP 配置（含 ${res.toolsCount} 个工具）✓`, 'good');
+      } catch (err) {
+        PS.toast(err.message || '复制失败', 'warn');
+      }
     });
 
     main.querySelectorAll('[data-doc]').forEach(b => b.onclick = e => {
@@ -424,6 +563,7 @@
       if (main.querySelector('#geminiKeyIn')) s.geminiApiKey = main.querySelector('#geminiKeyIn').value.trim();
       s.cutAgentModel = main.querySelector('#cutModelIn').value.trim();
       s.cutAgentCmd = main.querySelector('#cutCmdIn').value.trim();
+      s.cutAgentAllowExec = !!main.querySelector('#cutAllowExecIn')?.checked;
       s.obsidianPath = main.querySelector('#obPath').value.trim();
       s.projectRoot = main.querySelector('#projRootIn').value.trim();
       s.transcribeEngine = main.querySelector('#trEng').value;
@@ -438,6 +578,7 @@
           cutAgentBackend: s.cutAgentBackend || 'inherit',
           cutAgentModel: s.cutAgentModel,
           cutAgentCmd: s.cutAgentCmd,
+          cutAgentAllowExec: s.cutAgentAllowExec,
           obsidianPath: s.obsidianPath,
           projectRoot: s.projectRoot,
           transcribeEngine: s.transcribeEngine,
@@ -449,8 +590,65 @@
       }
       PS.save(); PS.pages.settings();
     };
-    main.querySelector('#btnOnboardingTop')?.addEventListener('click', () => PS.openOnboarding());
-    main.querySelector('#btnOnboarding')?.addEventListener('click', () => PS.openOnboarding());
+    main.querySelector('#pickObBtn')?.addEventListener('click', async () => {
+      const p = await PS.pickNativePath({ mode: 'dir' });
+      if (p) main.querySelector('#obPath').value = p;
+    });
+    main.querySelector('#pickProjBtn')?.addEventListener('click', async () => {
+      const p = await PS.pickNativePath({ mode: 'dir' });
+      if (p) main.querySelector('#projRootIn').value = p;
+    });
+    main.querySelector('#btnCheckDeps')?.addEventListener('click', () => PS.openOnboarding(3));
+    main.querySelector('#btnCliRefresh')?.addEventListener('click', async () => {
+      try {
+        const res = await PS.api('GET', '/api/cli-adapters');
+        if (res.adapters) PS.S.cliAdapters = res.adapters;
+        PS.save();
+        PS.toast('已刷新官方 CLI 状态 ✓', 'good');
+        PS.pages.settings();
+      } catch (err) { PS.toast(err.message || '刷新失败', 'warn'); }
+    });
+    main.querySelector('#btnDyCliLogin')?.addEventListener('click', async () => {
+      PS.toast('正在向抖音官方 CLI 申请扫码二维码…', 'accent');
+      try {
+        const res = await PS.api('POST', '/api/cli-adapters/douyin/login-begin');
+        if (res.alreadyLoggedIn) {
+          await PS.syncFromBackend().catch(() => {});
+          PS.toast('抖音官方 CLI 已处于有效登录态 ✓', 'good');
+          return PS.pages.settings();
+        }
+        PS.modal({
+          title: '扫码连接抖音官方 CLI',
+          body: `<div class="stack" style="align-items:center;text-align:center">
+            <p class="sub m0" style="text-align:left;line-height:1.6">请用手机抖音 App「扫一扫」扫描下方二维码完成授权（票据仅保存在本机钥匙串，绝不上传第三方服务器）。使用前请知悉<a href="https://lf3-cdn-tos.draftstatic.com/obj/ies-hotsoon-draft/microapp/86028a46-aa98-44d8-96eb-7b6add11cbe9.html" target="_blank" rel="noopener">抖音 CLI 使用说明</a>；手机端确认后，点下方「我已扫码，完成授权」。</p>
+            ${res.qrDataUrl
+              ? `<div style="padding:12px;background:#fff;border-radius:14px;border:1px solid var(--line);display:inline-flex;align-items:center;justify-content:center;margin:4px 0"><img src="${res.qrDataUrl}" alt="抖音官方 CLI 登录二维码" style="width:220px;height:220px;display:block"></div>`
+              : (res.verificationUrl ? `<div class="card" style="width:100%;text-align:left"><div class="sub">未能直接加载二维码图片，请用手机扫码打开：</div><code class="mono" style="font-size:11.5px;word-break:break-all">${PS.esc(res.verificationUrl)}</code></div>` : '<div class="sub">未返回二维码，请重试</div>')}
+            ${res.expiresAt ? `<div class="sub mono" style="font-size:11px">二维码有效期至：${PS.esc(res.expiresAt)}</div>` : ''}
+          </div>`,
+          foot: `<button class="btn" data-close>取消</button><button class="btn primary" id="btnDyCliDone">我已扫码，完成授权</button>`,
+          onOpen(mb, close) {
+            mb.querySelector('#btnDyCliDone').onclick = async () => {
+              try {
+                const fin = await PS.api('POST', '/api/cli-adapters/douyin/login-complete');
+                if (fin.adapters) PS.S.cliAdapters = fin.adapters;
+                if (fin.loggedIn) {
+                  PS.save(); close();
+                  PS.toast('抖音官方 CLI 授权成功 ✓', 'good');
+                  PS.pages.settings();
+                } else if (fin.pending) {
+                  PS.toast('尚未检测到扫码确认，请在手机端确认后再点一次', 'wait');
+                } else {
+                  PS.toast(fin.error || '授权未完成，请重试', 'warn');
+                }
+              } catch (e) { PS.toast(e.message || '校验失败', 'warn'); }
+            };
+          },
+        });
+      } catch (err) { PS.toast(err.message || '发起扫码失败', 'warn'); }
+    });
+    main.querySelector('#btnOnboardingTop')?.addEventListener('click', () => PS.openOnboarding(1));
+    main.querySelector('#btnOnboarding')?.addEventListener('click', () => PS.openOnboarding(1));
     main.querySelector('#resetDemo')?.addEventListener('click', () => PS.resetDemo());
   };
   PS.pages.system = PS.pages.settings;
@@ -489,7 +687,34 @@
       </div>
     `, 'narrow');
 
-    main.querySelector('#chkUpd').onclick = () => PS.toast('当前已是最新版 v0.3.0 ✓', 'good');
+    main.querySelector('#chkUpd').onclick = async e => {
+      const btn = e.currentTarget;
+      const old = btn.innerHTML;
+      btn.disabled = true;
+      btn.textContent = '正在检查更新…';
+      try {
+        const r = await PS.api('GET', '/api/app/check-update');
+        if (!r.ok) {
+          PS.toast(`检查更新失败：${r.error || '网络不可用'}`, 'warn');
+        } else if (r.hasUpdate) {
+          PS.modal({
+            title: `发现新版本 v${r.latest}（当前 v${r.current}）`,
+            body: `<div class="stack tight">
+              <p class="m0">GitHub Releases 已发布 <b>${PS.esc(r.tag || `v${r.latest}`)}</b>（${PS.esc(r.publishedAt || '')}）。</p>
+              <p class="sub m0">点击下方按钮下载最新版 macOS DMG，或前往 Release 页面查看更新日志。</p>
+            </div>`,
+            foot: `<button class="btn" data-close>稍后</button><a class="btn" href="${PS.esc(r.releaseUrl)}" target="_blank" rel="noopener">查看 Release ↗</a>${r.downloadUrl ? `<a class="btn primary" href="${PS.esc(r.downloadUrl)}" target="_blank" rel="noopener">下载新版 DMG ↗</a>` : ''}`,
+          });
+        } else {
+          PS.toast(`当前已是最新版 v${r.current} ✓`, 'good');
+        }
+      } catch (err) {
+        PS.toast(err.message || '检查更新失败', 'warn');
+      } finally {
+        btn.disabled = false;
+        btn.innerHTML = old;
+      }
+    };
   };
 
   // ==================== 3. 知识库（Obsidian 接入文件夹总览与检索，取代零散「说过的话」） ====================
@@ -608,11 +833,220 @@
       PS.toast('已从知识库加入「选题池」 ✓', 'good');
     });
   };
-  // 兼容旧链接重定向，彻底移除未定型边缘壳
+  // 知识树已彻底移除（旧链接静默重定向到知识库）
   PS.pages.said = PS.pages.kb;
   PS.pages.tree = PS.pages.kb;
-  PS.pages.clients = PS.pages.settings;
-  PS.pages.site = PS.pages.settings;
+
+  // ==================== 4. 咨询客户 CRM（#clients · SQLite 持久化，零虚构客户） ====================
+  PS.pages.clients = function () {
+    const list = PS.S.clients || [];
+    const STAGES = ['新线索', '已约时间', '已成交', '已暂停'];
+    const totalAmt = list.filter(c => c.stage === '已成交').reduce((a, c) => a + (Number(c.amount) || 0), 0);
+
+    const main = PS.shell('clients', [['运营', '#ops'], ['咨询客户 CRM', '#clients']], `
+      <div class="ph">
+        <div>
+          <h1>咨询客户 CRM</h1>
+          <p>记录从内容流量转化的 1v1 咨询与合作线索（SQLite 本地持久化，零虚构示例客户）。</p>
+        </div>
+        <div class="acts">
+          <button class="btn primary" id="addClientBtn">${PS.icon('plus', 'sm')}新增客户</button>
+        </div>
+      </div>
+
+      ${!list.length ? PS.previewCard({
+        badge: '空状态 · 零虚构客户数据',
+        title: '还没有录入咨询客户',
+        desc: '点击右上角「新增客户」开始追踪你的咨询线索、来源作品、阶段与成交金额。所有记录仅保存在本机 ~/.park-studio/studio.db。',
+        img: '',
+        primaryBtn: `<button class="btn primary s" id="addClientBtn2">${PS.icon('plus', 'sm')}录入第一位客户</button>`,
+      }) : `
+        <div class="kpi-row" style="grid-template-columns:repeat(3,minmax(0,1fr))">
+          <div class="kpi-card"><div class="kpi-lab">客户总数</div><div class="kpi-val">${list.length}</div></div>
+          <div class="kpi-card"><div class="kpi-lab">已成交</div><div class="kpi-val" style="color:var(--good)">${list.filter(c => c.stage === '已成交').length}</div></div>
+          <div class="kpi-card"><div class="kpi-lab">累计成交金额</div><div class="kpi-val" style="color:var(--accent)">¥${PS.fmt(totalAmt)}</div></div>
+        </div>
+        <section class="card pad-0">
+          <div class="tbl-wrap"><table class="tbl">
+            <thead><tr><th>客户</th><th>领域</th><th>来源</th><th>阶段</th><th class="n">金额</th><th>下一步</th><th>备注</th><th class="n">操作</th></tr></thead>
+            <tbody>${list.map(c => `<tr>
+              <td><b>${PS.esc(c.name)}</b></td>
+              <td class="sub">${PS.esc(c.niche || '–')}</td>
+              <td class="sub">${PS.esc(c.source || '–')}</td>
+              <td>
+                <select data-cstage="${c.id}" style="width:105px;padding:3px 6px;font-size:12px">
+                  ${STAGES.map(st => `<option value="${st}" ${c.stage === st ? 'selected' : ''}>${st}</option>`).join('')}
+                </select>
+              </td>
+              <td class="n mono">¥${PS.fmt(c.amount || 0)}</td>
+              <td class="sub">${PS.esc(c.next || '–')}</td>
+              <td class="sub" style="max-width:220px">${PS.esc(c.note || '')}</td>
+              <td class="n"><button type="button" class="btn s" data-cdel="${c.id}">删除</button></td>
+            </tr>`).join('')}</tbody>
+          </table></div>
+        </section>
+      `}
+    `, 'mid');
+
+    const openAdd = () => {
+      PS.modal({
+        title: '新增咨询客户',
+        body: `<div class="stack tight">
+          <div class="sys-2col">
+            <div><label class="sub">客户姓名 *</label><input type="text" id="clName" placeholder="例如：张三"></div>
+            <div><label class="sub">所在领域</label><input type="text" id="clNiche" placeholder="如 AI 独立开发 / 知识IP"></div>
+          </div>
+          <div class="sys-2col">
+            <div><label class="sub">来源渠道 / 作品</label><input type="text" id="clSrc" placeholder="如 抖音 / YouTube / X"></div>
+            <div><label class="sub">预估或成交金额（元）</label><input type="number" id="clAmt" value="0" min="0"></div>
+          </div>
+          <div><label class="sub">下一步动作</label><input type="text" id="clNext" placeholder="如 预约本周五沟通"></div>
+          <div><label class="sub">备注</label><textarea id="clNote" rows="2" placeholder="需求痛点与背景…"></textarea></div>
+        </div>`,
+        foot: `<button class="btn" data-close>取消</button><button class="btn primary" id="clSave">保存客户</button>`,
+        onOpen(mb, close) {
+          mb.querySelector('#clSave').onclick = async () => {
+            const name = mb.querySelector('#clName').value.trim();
+            if (!name) return PS.toast('请填写客户姓名', 'warn');
+            try {
+              const created = await PS.api('POST', '/api/clients', {
+                name,
+                niche: mb.querySelector('#clNiche').value.trim() || '知识IP',
+                source: mb.querySelector('#clSrc').value.trim() || '自然流量',
+                amount: Number(mb.querySelector('#clAmt').value) || 0,
+                next_step: mb.querySelector('#clNext').value.trim() || '待沟通',
+                note: mb.querySelector('#clNote').value.trim(),
+              });
+              PS.S.clients.unshift(created);
+              PS.save();
+              close();
+              PS.toast(`已录入客户：${created.name} ✓`, 'good');
+              PS.pages.clients();
+            } catch (err) {
+              PS.toast(err.message || '保存失败', 'warn');
+            }
+          };
+        },
+      });
+    };
+    main.querySelector('#addClientBtn')?.addEventListener('click', openAdd);
+    main.querySelector('#addClientBtn2')?.addEventListener('click', openAdd);
+    main.querySelectorAll('[data-cstage]').forEach(sel => sel.onchange = async () => {
+      const id = +sel.dataset.cstage;
+      const stage = sel.value;
+      try {
+        const upd = await PS.api('PATCH', `/api/clients/${id}`, { stage });
+        const hit = PS.S.clients.find(x => x.id === id);
+        if (hit) Object.assign(hit, upd);
+        PS.save();
+        PS.toast(`客户阶段已更新为「${stage}」 ✓`, 'good');
+        PS.pages.clients();
+      } catch (err) { PS.toast(err.message || '更新失败', 'warn'); }
+    });
+    main.querySelectorAll('[data-cdel]').forEach(b => b.onclick = async () => {
+      const id = +b.dataset.cdel;
+      try {
+        await PS.api('DELETE', `/api/clients/${id}`);
+        PS.S.clients = PS.S.clients.filter(x => x.id !== id);
+        PS.save();
+        PS.toast('客户记录已删除', 'good');
+        PS.pages.clients();
+      } catch (err) { PS.toast(err.message || '删除失败', 'warn'); }
+    });
+  };
+
+  // ==================== 5. 个人网站接入（#site · 零硬编码域名，支持连通性与转化接口体检） ====================
+  PS.pages.site = function () {
+    const s = PS.S.settings || {};
+    const main = PS.shell('site', [['系统', '#settings'], ['个人网站', '#site']], `
+      <div class="ph">
+        <div>
+          <h1>个人网站与转化接口</h1>
+          <p>配置你自己的个人主页、知识站或独立产品域名（零硬编码域名），联通「复盘 → 转化归因」的真实 UTM 数据。</p>
+        </div>
+        <div class="acts">
+          <a class="btn" href="#conversion">查看转化归因 ›</a>
+        </div>
+      </div>
+
+      <section class="card stack">
+        <div class="sys-2col">
+          <div>
+            <label class="sub" style="display:block;margin-bottom:4px">站点名称</label>
+            <input type="text" id="siteNameIn" value="${PS.esc(s.siteName || '')}" placeholder="例如：我的个人站 / 产品名">
+          </div>
+          <div>
+            <label class="sub" style="display:block;margin-bottom:4px">站点地址（URL）</label>
+            <input type="url" id="siteUrlIn" class="mono" value="${PS.esc(s.siteUrl || '')}" placeholder="https://your-domain.com">
+          </div>
+        </div>
+        <div class="sys-2col">
+          <div>
+            <label class="sub" style="display:block;margin-bottom:4px">后台路径（可选）</label>
+            <input type="text" id="siteAdminIn" class="mono" value="${PS.esc(s.siteAdminPath || '/admin')}" placeholder="/admin">
+          </div>
+          <div>
+            <label class="sub" style="display:block;margin-bottom:4px">只读转化统计接口（返回 JSON { channels: [...] }）</label>
+            <input type="text" id="siteDashIn" class="mono" value="${PS.esc(s.siteDashApi || '/api/admin/dashboard')}" placeholder="/api/admin/dashboard">
+          </div>
+        </div>
+        <div class="row" style="gap:8px;flex-wrap:wrap">
+          <button class="btn primary" id="siteSaveBtn">保存站点配置</button>
+          <button class="btn" id="siteTestBtn">${PS.icon('refresh', 'sm')}测试站点连通性</button>
+          ${s.siteUrl ? `<a class="btn" href="${PS.esc(s.siteUrl)}" target="_blank" rel="noopener">打开我的网站 ↗</a>` : ''}
+        </div>
+        <div id="siteTestRes" hidden></div>
+      </section>
+    `, 'narrow');
+
+    main.querySelector('#siteSaveBtn').onclick = async () => {
+      const patch = {
+        siteName: main.querySelector('#siteNameIn').value.trim(),
+        siteUrl: main.querySelector('#siteUrlIn').value.trim(),
+        siteAdminPath: main.querySelector('#siteAdminIn').value.trim() || '/admin',
+        siteDashApi: main.querySelector('#siteDashIn').value.trim() || '/api/admin/dashboard',
+        siteEnabled: !!main.querySelector('#siteUrlIn').value.trim(),
+      };
+      try {
+        await PS.api('PUT', '/api/settings', patch);
+        Object.assign(PS.S.settings, patch);
+        PS.save();
+        PS.toast('个人网站配置已写入 ~/.park-studio/config.yaml ✓', 'good');
+        PS.pages.site();
+      } catch (err) { PS.toast(err.message || '保存失败', 'warn'); }
+    };
+
+    main.querySelector('#siteTestBtn').onclick = async e => {
+      const btn = e.currentTarget;
+      const box = main.querySelector('#siteTestRes');
+      const old = btn.innerHTML;
+      btn.disabled = true; btn.textContent = '探测站点中…';
+      box.hidden = true;
+      try {
+        const res = await PS.api('POST', '/api/site/test', {
+          siteUrl: main.querySelector('#siteUrlIn').value.trim(),
+          siteDashApi: main.querySelector('#siteDashIn').value.trim(),
+        });
+        if (res.channels?.length) {
+          PS.S.siteChannels = res.channels;
+          PS.save();
+        }
+        box.hidden = false;
+        box.className = res.ok ? 'callout-warm' : 'ps-err-banner danger';
+        box.innerHTML = res.ok
+          ? `<b>✓ 站点连通成功（HTTP ${res.statusCode}）</b><div class="sub">${PS.esc(res.url)} · ${res.channels?.length ? `已读到 ${res.channels.length} 个渠道转化数据` : '已连通（接口未返回 channels 字段）'}</div>`
+          : `<b>⚠ 站点返回异常（HTTP ${res.statusCode}）</b><div class="sub">${PS.esc(res.error || '')}</div>`;
+        PS.toast(res.ok ? '个人网站测试连通 ✓' : (res.error || '站点异常'), res.ok ? 'good' : 'warn');
+      } catch (err) {
+        box.hidden = false;
+        box.className = 'ps-err-banner danger';
+        box.innerHTML = `<b>⚠ 无法连接个人网站</b><div class="sub">${PS.esc(err.message || '连接失败')}</div>`;
+        PS.toast(err.message || '测试失败', 'warn');
+      } finally {
+        btn.disabled = false; btn.innerHTML = old;
+      }
+    };
+  };
 
   // ==================== 我的定位（有本机定位正本 positioning.json 时原样呈现 7 页签完整定位系统；否则走简洁 5 格编辑卡） ====================
   const SP_TABS = [
@@ -911,5 +1345,665 @@
         PS.pages.position('profile');
       } catch (err) { PS.toast(err.message || '保存失败', 'warn'); }
     });
+  };
+
+  // ==================== 7. 运营 · 评论商机雷达与转化漏斗（#ops） ====================
+  let opsFilter = 'high_intent';
+  let opsCluster = '';
+  const UNSAFE_RE = [
+    { re: /(微信|微信号|v信|vx|加v|加微|wechat|绿泡泡)/i, msg: '含微信/站外联系方式词，易触发评论区限流' },
+    { re: /(https?:\/\/|www\.|\.com\b|\.cn\b|\.io\b)/i, msg: '含外部网址链接，抖音评论区禁止直接贴外链' },
+    { re: /(qq群|加qq|加群|拉群|二维码|扫码加|公众号)/i, msg: '含跨平台或拉群导流词，建议改为引导抖音站内私信' },
+    { re: /(1[3-9]\d{9})/, msg: '疑似含手机号，存在隐私与违规引流风险' },
+  ];
+  function checkDraftSafe(txt) {
+    const warns = [];
+    for (const r of UNSAFE_RE) if (r.re.test(txt || '')) warns.push(r.msg);
+    return { safe: !warns.length, warns };
+  }
+
+  function pickDraftForLead(lead, tpl) {
+    if (!tpl) return lead.draftReply || '';
+    if (lead.intentTag === '问价格/咨询' || lead.intentTag === '求合作/对接') return tpl.text_consult || tpl.text_default;
+    if (lead.intentTag === '求清单/教程') return tpl.text_list || tpl.text_default;
+    if (lead.intentTag === '痛点提问') return tpl.text_pain || tpl.text_default;
+    return tpl.text_default || '';
+  }
+
+  PS.pages.ops = function () {
+    const ov = PS.S.opsOverview || { funnel: {}, intelligence: {}, workEfficiency: [], templateStats: [], leads: [], templates: [], lastSyncAt: '' };
+    const f = ov.funnel || {};
+    const intel = ov.intelligence || { total: 0, clusters: [], categoryBreakdown: [], insights: [] };
+    const works = ov.workEfficiency || [];
+    const leads = ov.leads || [];
+    const tplStats = ov.templateStats || [];
+    const templates = ov.templates || [];
+    const dyReady = !!PS.S.cliAdapters?.douyin?.ready;
+    const commentApiOk = !!ov.commentApiAvailable;
+    const creatorCommentUrl = ov.creatorCommentUrl || 'https://creator.douyin.com/creator-micro/interactive/comment';
+
+    const filteredLeads = leads.filter(l => {
+      if (opsCluster) {
+        if (!Array.isArray(l.clusterIds) || !l.clusterIds.includes(opsCluster)) return false;
+      }
+      if (opsFilter === 'high_intent') return l.intent === 'high_intent' && l.status !== 'ignored';
+      if (opsFilter === 'question') return l.intent === 'question' && l.status !== 'ignored';
+      if (opsFilter === 'pending') return l.status === 'pending';
+      if (opsFilter === 'done') return l.status === 'replied' || l.status === 'converted';
+      return true;
+    });
+    const pendingInView = filteredLeads.filter(l => !l.repliedText && l.status === 'pending');
+
+    const intentBadge = l => {
+      if (l.intent === 'high_intent') return `<span class="pill hot">${PS.esc(l.intentTag || '高意向')}</span>`;
+      if (l.intent === 'question') return `<span class="pill accent">${PS.esc(l.intentTag || '痛点提问')}</span>`;
+      return `<span class="pill">${PS.esc(l.intentTag || '泛互动')}</span>`;
+    };
+    const statusBadge = l => {
+      if (l.status === 'converted') return '<span class="pill good">✓ 已入客户</span>';
+      if (l.status === 'replied') return '<span class="pill good">✓ 已回评</span>';
+      if (l.status === 'ignored') return '<span class="pill">已忽略</span>';
+      return '<span class="pill wait">待承接</span>';
+    };
+
+    const main = PS.shell('ops', [['运营', '#ops'], ['评论雷达 · 转化漏斗', '#ops']], `
+      <div class="ph">
+        <div>
+          <h1>运营 · 流量到转化闭环</h1>
+          <p>用真实转化率而非纯播放量评估作品：抓取抖音评论高意向潜客 → 合规引导站内私信（由 AI 分身承接）→ 一键入客户并反向复盘作品与话术。</p>
+        </div>
+        <div class="acts">
+          <a class="btn" href="#ops-avatar">${PS.icon('spark', 'sm')}AI 分身控制台</a>
+          ${commentApiOk
+            ? `<button class="btn primary" id="btnSyncComments">${PS.icon('check', 'sm')}扫描抖音评论</button>`
+            : `<button class="btn primary" id="btnOpenCreatorComment">${PS.icon('check', 'sm')}打开抖音评论管理 ↗</button>`}
+        </div>
+      </div>
+
+      ${!commentApiOk ? `<div class="card" style="padding:10px 14px;border-left:3px solid var(--accent)">
+        <div class="row" style="gap:8px;flex-wrap:wrap">
+          <b style="font-size:13px">抖音官方 CLI（v1.0.11）已下线评论读写接口</b>
+          <span class="sub">现有 ${f.scannedComments || 0} 条评论情报与话术库完整保留 · 点击每条右侧「复制回复」后在专用 Chrome 的抖音评论管理页粘贴，再点「已回」即可继续闭环复盘。</span>
+        </div>
+      </div>` : (!dyReady ? `<div class="ps-err-banner warn" style="padding:10px 14px">
+        <div class="row" style="gap:8px;flex-wrap:wrap">
+          <b style="font-size:13px">抖音官方 CLI 尚未授权</b>
+          <span class="sub">连接后即可 1 秒扫描作品评论、筛选高意向潜客并在确认后合规回评。</span>
+          <span class="grow"></span>
+          <a class="btn primary s" href="#settings">去系统页扫码连接 ›</a>
+        </div>
+      </div>` : '')}
+
+      <section class="kpi-row" style="grid-template-columns:repeat(4,minmax(0,1fr))">
+        <div class="kpi-card">
+          <div class="kpi-lab">L1 流量层 · 抖音累计播放</div>
+          <div class="kpi-val">${f.totalViews ? PS.kfmt(f.totalViews) : '待补全'}</div>
+          <div class="sub" style="font-size:11.5px;margin-top:4px">${f.worksCount || 0} 条作品 · ${f.totalViews ? 'CLI+CDP 实测' : '打开专用 Chrome 采流可补全播放与留存'}</div>
+        </div>
+        <div class="kpi-card">
+          <div class="kpi-lab">L2 意向层 · 高意向潜客</div>
+          <div class="kpi-val" style="color:var(--hot)">${f.highIntent || 0}</div>
+          <div class="sub" style="font-size:11.5px;margin-top:4px">
+            已扫 ${f.scannedComments || 0} 评 · 占评 ${f.intentSharePct || 0}%${f.intentPer1kViews != null ? ` · 千播 ${f.intentPer1kViews} 人` : ''}
+          </div>
+        </div>
+        <div class="kpi-card">
+          <div class="kpi-lab">L3 承接层 · 合规回评率</div>
+          <div class="kpi-val" style="color:var(--accent)">${f.replyRatePct || 0}%</div>
+          <div class="sub" style="font-size:11.5px;margin-top:4px">已回 ${f.highIntentReplied || 0} / ${f.highIntent || 0} · 待承接 ${f.highIntentPending || 0} 位</div>
+        </div>
+        <div class="kpi-card">
+          <div class="kpi-lab">L4 转化层 · 客户与成交</div>
+          <div class="kpi-val" style="color:var(--good)">${f.totalClients || 0} 线索 · ${f.wonClients || 0} 成交</div>
+          <div class="sub" style="font-size:11.5px;margin-top:4px">评论直转 ${f.convertedFromComments || 0} 人 · 累计成交 ¥${PS.fmt(f.wonAmount || 0)}</div>
+        </div>
+      </section>
+
+      <section class="card stack">
+        <div class="card-h">
+          <div>
+            <h3>单条作品转化效率榜（Keep vs. Revisit）</h3>
+            <span class="sub">按高意向潜客与转化效率排序，而非播放量 —— 帮你留下“少播高转”的好钩子，复盘“高播低转”的作品</span>
+          </div>
+          <span class="sub" style="font-size:12px">${ov.lastSyncAt ? `上次扫评 ${PS.fmtRelTime(ov.lastSyncAt)}` : '尚未扫描评论'}</span>
+        </div>
+        ${!works.length ? `<div class="sub" style="padding:12px 0">还没有抖音作品记录。点击右上角「扫描抖音评论」即可自动拉取你的抖音作品与评论数据。</div>` : `
+          <div class="tbl-wrap"><table class="tbl" style="table-layout:fixed;width:100%">
+            <colgroup>
+              <col style="width:34%">
+              <col style="width:9%">
+              <col style="width:9%">
+              <col style="width:8%">
+              <col style="width:9%">
+              <col style="width:8%">
+              <col style="width:8%">
+              <col style="width:15%">
+            </colgroup>
+            <thead>
+              <tr>
+                <th>作品</th>
+                <th class="n">播放</th>
+                <th class="n">已扫评论</th>
+                <th class="n">高意向</th>
+                <th class="n">千播意向</th>
+                <th class="n">已回复</th>
+                <th class="n">转入客户</th>
+                <th>闭环判定</th>
+              </tr>
+            </thead>
+            <tbody>
+              ${works.map(w => `<tr>
+                <td style="overflow:hidden">
+                  <div style="display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:600" title="${PS.esc(w.title)}">${PS.esc(w.title)}</div>
+                  <div class="sub" style="font-size:11px">${PS.esc(w.publishedAt || '–')}</div>
+                </td>
+                <td class="n mono" style="white-space:nowrap">${w.views ? PS.kfmt(w.views) : '–'}</td>
+                <td class="n mono" style="white-space:nowrap">${w.scannedComments}</td>
+                <td class="n mono" style="white-space:nowrap;color:${w.highIntent ? 'var(--hot)' : 'inherit'};font-weight:${w.highIntent ? '700' : '400'}">${w.highIntent}</td>
+                <td class="n mono" style="white-space:nowrap">${w.intentPer1k != null ? w.intentPer1k : '–'}</td>
+                <td class="n mono" style="white-space:nowrap">${w.replied}</td>
+                <td class="n mono" style="white-space:nowrap;color:${w.converted ? 'var(--good)' : 'inherit'}">${w.converted}</td>
+                <td style="white-space:nowrap"><span class="pill ${w.verdictCls}">${PS.esc(w.verdictLabel)}</span></td>
+              </tr>`).join('')}
+            </tbody>
+          </table></div>
+        `}
+      </section>
+
+      ${(intel.clusters?.length || intel.insights?.length) ? `
+      <section class="card stack" aria-label="评论情报摘要">
+        <div class="card-h" style="flex-wrap:wrap;gap:8px">
+          <div>
+            <h3>评论情报摘要（Statistical Summary）</h3>
+            <span class="sub">从 ${intel.total || leads.length} 条真实评论里抽象高频需求与建议打法 · 点击关键词芯片直接筛选</span>
+          </div>
+          <div class="row" style="gap:6px">
+            ${opsCluster ? `<button class="btn ghost s" id="btnClearCluster">清除聚类筛选 ×</button>` : ''}
+            <button class="btn ghost s" id="btnReclassify" title="用最新分类规则与话术重新归类已扫评论">重跑分类</button>
+          </div>
+        </div>
+        ${intel.categoryBreakdown?.length ? `
+          <div class="row" style="gap:8px;flex-wrap:wrap">
+            ${intel.categoryBreakdown.map(c => `<div style="padding:7px 11px;border-radius:9px;background:var(--sunk);font-size:12px;display:flex;align-items:center;gap:6px">
+              <b>${PS.esc(c.tag)}</b>
+              <span class="mono" style="font-weight:700">${c.count}</span>
+              <span class="sub">(${c.sharePct}%)</span>
+              <span class="pill" style="font-size:10.5px;padding:0 5px" title="${PS.esc(c.strategy)}">推「${PS.esc(c.recommendedShort)}」</span>
+            </div>`).join('')}
+          </div>
+        ` : ''}
+        ${intel.clusters?.length ? `
+          <div class="row" style="gap:6px;flex-wrap:wrap">
+            ${intel.clusters.map(cl => {
+              const activeCls = opsCluster === cl.id ? 'primary' : '';
+              return `<button type="button" class="btn s ${activeCls}" data-cluster="${PS.esc(cl.id)}" title="${PS.esc(cl.strategy)}" style="height:28px;font-size:12px">
+                ${PS.esc(cl.label)} <span class="mono" style="opacity:.8">${cl.count}</span>
+                <span style="opacity:.65;font-size:11px">· ${PS.esc(cl.recommendedShort)}</span>
+              </button>`;
+            }).join('')}
+          </div>
+        ` : ''}
+        ${intel.insights?.length ? `
+          <div class="stack tight" style="padding:8px 12px;border-radius:10px;background:var(--sunk);font-size:12.5px;line-height:1.6">
+            ${intel.insights.map(line => `<div>• ${PS.esc(line)}</div>`).join('')}
+          </div>
+        ` : ''}
+      </section>
+      ` : ''}
+
+      <section class="card stack">
+        <div class="card-h" style="flex-wrap:wrap;gap:10px">
+          <div>
+            <h3>评论商机雷达${opsCluster ? ` · 已筛「${PS.esc((intel.clusters || []).find(c => c.id === opsCluster)?.label || opsCluster)}」` : ''}</h3>
+            <span class="sub">输入框内点 <b>钩</b>（私信钩子）/ <b>干</b>（干货直答）/ <b>问</b>（痛点追问）一键切换 · 严禁站外引流词</span>
+          </div>
+          <div class="row" style="gap:8px;flex-wrap:wrap">
+            <div class="seg">
+              <button class="${opsFilter === 'high_intent' ? 'on' : ''}" data-of="high_intent">高意向 (${f.highIntent || 0})</button>
+              <button class="${opsFilter === 'question' ? 'on' : ''}" data-of="question">痛点 (${f.questions || 0})</button>
+              <button class="${opsFilter === 'pending' ? 'on' : ''}" data-of="pending">待承接 (${f.highIntentPending || 0})</button>
+              <button class="${opsFilter === 'done' ? 'on' : ''}" data-of="done">已回复</button>
+              <button class="${opsFilter === 'all' ? 'on' : ''}" data-of="all">全部 (${leads.length})</button>
+            </div>
+            ${(commentApiOk && pendingInView.length) ? `<button class="btn primary s" id="btnBatchReply" ${!dyReady ? 'disabled' : ''}>⚡ 一键自动回复 (${Math.min(pendingInView.length, 40)})</button>` : ''}
+          </div>
+        </div>
+
+        ${!filteredLeads.length ? `<div class="sub" style="padding:14px 0">当前筛选下暂无评论记录。${opsCluster ? '点击上方「清除聚类筛选」查看全部，或' : ''}点击右上角「扫描抖音评论」抓取最新评论。</div>` : `
+          <div class="stack tight">
+            ${filteredLeads.slice(0, 40).map((l, idx) => {
+              const cidKey = `${l.workId}::${l.commentId}`;
+              const safeInfo = l.compliance || checkDraftSafe(l.draftReply);
+              const curKey = l.templateKey || 'dm_guide';
+              return `<div style="padding:12px 0;border-bottom:1px solid var(--line-soft);display:flex;flex-direction:column;gap:8px" data-lead-card="${PS.esc(cidKey)}">
+                <div class="row" style="gap:8px;flex-wrap:wrap;align-items:center">
+                  <b style="font-size:13px">@${PS.esc(l.authorName)}</b>
+                  ${intentBadge(l)}
+                  <span class="sub" style="font-size:11.5px">《${PS.esc((l.workTitle || '').slice(0, 22))}》${l.diggCount ? ` · ${l.diggCount}赞` : ''}</span>
+                  <span class="grow"></span>
+                  ${l.repliedText ? '<span class="pill good" style="font-size:11px">✓ 已回复</span>' : (l.status === 'pending' ? `<button class="btn ghost s" data-ignore-lead="${idx}" style="height:24px;padding:0 8px;font-size:11.5px;opacity:.7">忽略</button>` : statusBadge(l))}
+                </div>
+                <div style="font-size:14px;line-height:1.55;color:var(--ink)">${PS.esc(l.text)}</div>
+                ${l.repliedText ? `<div class="sub" style="font-size:12.5px;color:var(--good)">↳ 我的回复：${PS.esc(l.repliedText)}</div>` : `
+                  <div class="row" style="gap:8px;align-items:stretch">
+                    <div class="grow" style="position:relative;border:1px solid var(--line);border-radius:10px;background:var(--surface);padding:6px 10px 8px">
+                      <div class="row" style="gap:4px;margin-bottom:4px;align-items:center">
+                        ${templates.map(t => {
+                          const on = curKey === t.key;
+                          const ch = t.short || t.label.slice(0, 1);
+                          return `<button type="button" data-lead-chip="${idx}" data-tpl-key="${PS.esc(t.key)}" title="${PS.esc(t.label + '：' + (t.desc || ''))}" style="height:20px;min-width:22px;padding:0 6px;border-radius:5px;border:1px solid ${on ? 'var(--accent)' : 'var(--line-soft)'};background:${on ? 'var(--accent)' : 'transparent'};color:${on ? '#fff' : 'var(--sub)'};font-size:11px;font-weight:700;cursor:pointer;line-height:1">${PS.esc(ch)}</button>`;
+                        }).join('')}
+                        <span class="sub" data-lead-safe="${idx}" style="font-size:11px;margin-left:6px;color:var(--warn)" ${safeInfo.safe ? 'hidden' : ''}>
+                          ${safeInfo.safe ? '' : `⚠ ${PS.esc((safeInfo.warnings || []).join('；'))}`}
+                        </span>
+                      </div>
+                      <textarea rows="2" data-lead-draft="${idx}" data-active-tpl="${PS.esc(curKey)}" style="width:100%;border:0;outline:0;background:transparent;padding:0;resize:vertical;font-size:13px;line-height:1.5;color:var(--ink)">${PS.esc(l.draftReply)}</textarea>
+                    </div>
+                    ${commentApiOk
+                      ? `<button class="btn primary s" data-send-reply="${idx}" ${!dyReady ? 'disabled' : ''} style="align-self:flex-end;height:36px;padding:0 14px">发送</button>`
+                      : `<div class="row" style="gap:6px;align-self:flex-end">
+                          <button class="btn primary s" data-copy-reply="${idx}" style="height:36px;padding:0 12px" title="合规校验并复制到剪贴板">复制回复</button>
+                          <button class="btn s" data-mark-replied="${idx}" style="height:36px;padding:0 10px" title="已在抖音评论页粘贴后点此记入统计">✓ 已回</button>
+                        </div>`}
+                  </div>
+                `}
+              </div>`;
+            }).join('')}
+          </div>
+        `}
+      </section>
+
+      <section class="card stack">
+        <div class="card-h">
+          <div>
+            <h3>回复话术复盘（保留高转化 · 淘汰低效话术）</h3>
+            <span class="sub">统计每套合规回复模板的发送量与转入客户池比例</span>
+          </div>
+        </div>
+        ${!tplStats.length ? `<div class="sub">发送过合规回复并开始跟进线索后，这里会自动沉淀每套话术的转化对比。</div>` : `
+          <div class="tbl-wrap"><table class="tbl">
+            <thead><tr><th>话术模板</th><th class="n">已发回复</th><th class="n">转入客户</th><th class="n">线索转化率</th><th>建议动作</th></tr></thead>
+            <tbody>
+              ${tplStats.map(t => `<tr>
+                <td><b>${PS.esc(t.label)}</b></td>
+                <td class="n mono">${t.sent}</td>
+                <td class="n mono" style="color:var(--good)">${t.converted}</td>
+                <td class="n mono">${t.convRate}%</td>
+                <td><span class="pill ${t.verdict === '保留' ? 'good' : (t.verdict === '建议优化' ? 'warn' : '')}">${PS.esc(t.verdict)}</span></td>
+              </tr>`).join('')}
+            </tbody>
+          </table></div>
+        `}
+      </section>
+    `, 'wide');
+
+    main.querySelectorAll('[data-of]').forEach(b => b.onclick = () => { opsFilter = b.dataset.of; PS.pages.ops(); });
+    main.querySelectorAll('[data-cluster]').forEach(b => b.onclick = () => {
+      const cid = b.dataset.cluster;
+      opsCluster = (opsCluster === cid) ? '' : cid;
+      if (opsCluster) opsFilter = 'all';
+      PS.pages.ops();
+    });
+    main.querySelector('#btnClearCluster')?.addEventListener('click', () => { opsCluster = ''; PS.pages.ops(); });
+    main.querySelector('#btnReclassify')?.addEventListener('click', async e => {
+      const btn = e.currentTarget;
+      btn.disabled = true; btn.textContent = '归类中…';
+      try {
+        const res = await PS.api('POST', '/api/ops/comments/reclassify', {});
+        if (res.overview) PS.S.opsOverview = res.overview;
+        PS.save();
+        PS.toast(`已重新归类 ${res.reclassified || 0} 条评论（新捞出 ${res.newlySurfaced || 0} 条意向/痛点） ✓`, 'good');
+        PS.pages.ops();
+      } catch (err) {
+        btn.disabled = false; btn.textContent = '重跑分类';
+        PS.toast(err.message || '重新归类失败', 'warn');
+      }
+    });
+
+    main.querySelector('#btnOpenCreatorComment')?.addEventListener('click', async e => {
+      const btn = e.currentTarget;
+      btn.disabled = true; btn.textContent = '正在专用 Chrome 打开…';
+      try {
+        await PS.api('POST', '/api/ops/comments/open-creator', {});
+        PS.toast('已在专用 Chrome 打开抖音创作者中心评论管理页 ✓', 'good');
+      } catch (err) {
+        window.open(creatorCommentUrl, '_blank', 'noopener');
+        PS.toast('已尝试在浏览器打开抖音评论管理页', 'warn');
+      } finally {
+        btn.disabled = false; btn.textContent = '打开抖音评论管理 ↗';
+      }
+    });
+
+    main.querySelector('#btnSyncComments')?.addEventListener('click', async () => {
+      const btn = main.querySelector('#btnSyncComments');
+      btn.disabled = true; btn.textContent = '扫描中…';
+      try {
+        const res = await PS.api('POST', '/api/ops/comments/sync', { limitWorks: 8, pageSize: 30 });
+        if (!res.ok) {
+          PS.toast(res.error || '扫描失败', 'warn');
+        } else {
+          if (res.overview) PS.S.opsOverview = res.overview;
+          PS.save();
+          PS.toast(`扫描 ${res.worksScanned} 条作品、${res.synced} 条评论，新增 ${res.highIntentNew} 位高意向潜客 ✓`, 'good');
+        }
+      } catch (err) {
+        PS.toast(err.message || '扫描评论失败', 'warn');
+      } finally {
+        PS.pages.ops();
+      }
+    });
+
+    // 内嵌单字切换（钩 / 干 / 问）
+    main.querySelectorAll('[data-lead-chip]').forEach(btn => btn.onclick = () => {
+      const idx = +btn.dataset.leadChip;
+      const key = btn.dataset.tplKey;
+      const lead = filteredLeads[idx];
+      const tpl = templates.find(t => t.key === key);
+      const ta = main.querySelector(`[data-lead-draft="${idx}"]`);
+      if (!tpl || !ta) return;
+      ta.value = pickDraftForLead(lead, tpl);
+      ta.dataset.activeTpl = key;
+      main.querySelectorAll(`[data-lead-chip="${idx}"]`).forEach(c => {
+        const on = c.dataset.tplKey === key;
+        c.style.borderColor = on ? 'var(--accent)' : 'var(--line-soft)';
+        c.style.background = on ? 'var(--accent)' : 'transparent';
+        c.style.color = on ? '#fff' : 'var(--sub)';
+      });
+      ta.dispatchEvent(new Event('input'));
+    });
+
+    main.querySelectorAll('[data-lead-draft]').forEach(ta => ta.oninput = () => {
+      const idx = +ta.dataset.leadDraft;
+      const tip = main.querySelector(`[data-lead-safe="${idx}"]`);
+      if (!tip) return;
+      const chk = checkDraftSafe(ta.value);
+      tip.hidden = chk.safe;
+      tip.textContent = chk.safe ? '' : `⚠ ${chk.warns.join('；')}`;
+    });
+
+    main.querySelectorAll('[data-copy-reply]').forEach(b => b.onclick = async () => {
+      const idx = +b.dataset.copyReply;
+      const lead = filteredLeads[idx];
+      const ta = main.querySelector(`[data-lead-draft="${idx}"]`);
+      const text = (ta?.value || '').trim();
+      const chk = checkDraftSafe(text);
+      if (!text) return PS.toast('回复内容不能为空', 'warn');
+      if (!chk.safe) return PS.toast(`合规拦截：${chk.warns.join('；')}`, 'warn');
+      try {
+        await navigator.clipboard.writeText(text);
+      } catch {
+        ta?.select();
+        document.execCommand('copy');
+      }
+      b.textContent = '已复制 ✓';
+      PS.toast(`已复制给 @${lead.authorName} 的合规回复，粘贴到抖音评论页后点「✓ 已回」`, 'good');
+      setTimeout(() => { b.textContent = '复制回复'; }, 2200);
+    });
+
+    main.querySelectorAll('[data-mark-replied]').forEach(b => b.onclick = async () => {
+      const idx = +b.dataset.markReplied;
+      const lead = filteredLeads[idx];
+      const ta = main.querySelector(`[data-lead-draft="${idx}"]`);
+      const text = (ta?.value || '').trim();
+      const chk = checkDraftSafe(text);
+      if (!text) return PS.toast('回复内容不能为空', 'warn');
+      if (!chk.safe) return PS.toast(`合规拦截：${chk.warns.join('；')}`, 'warn');
+      b.disabled = true; b.textContent = '记录中…';
+      try {
+        const res = await PS.api('POST', '/api/ops/comments/mark-replied', {
+          workId: lead.workId,
+          commentId: lead.commentId,
+          text,
+          templateKey: ta?.dataset?.activeTpl || 'custom',
+        });
+        if (res.overview) PS.S.opsOverview = res.overview;
+        PS.save();
+        PS.toast(`已记为回复 @${lead.authorName} ✓`, 'good');
+        PS.pages.ops();
+      } catch (err) {
+        b.disabled = false; b.textContent = '✓ 已回';
+        PS.toast(err.message || '记录失败', 'warn');
+      }
+    });
+
+    main.querySelectorAll('[data-send-reply]').forEach(b => b.onclick = async () => {
+      const idx = +b.dataset.sendReply;
+      const lead = filteredLeads[idx];
+      const ta = main.querySelector(`[data-lead-draft="${idx}"]`);
+      const text = (ta?.value || '').trim();
+      const chk = checkDraftSafe(text);
+      if (!text) return PS.toast('回复内容不能为空', 'warn');
+      if (!chk.safe) return PS.toast(`合规拦截：${chk.warns.join('；')}`, 'warn');
+      b.disabled = true; b.textContent = '发送中…';
+      try {
+        const res = await PS.api('POST', '/api/ops/comments/reply', {
+          workId: lead.workId,
+          commentId: lead.commentId,
+          text,
+          templateKey: ta?.dataset?.activeTpl || 'custom',
+          confirmed: true,
+        });
+        if (res.overview) PS.S.opsOverview = res.overview;
+        PS.save();
+        PS.toast(`已合规回复 @${lead.authorName} ✓`, 'good');
+        PS.pages.ops();
+      } catch (err) {
+        b.disabled = false; b.textContent = '发送';
+        PS.toast(err.message || '发送回复失败', 'warn');
+      }
+    });
+
+    // 一键批量自动回复（先弹确认预览，安全限速发送）
+    main.querySelector('#btnBatchReply')?.addEventListener('click', () => {
+      const batch = [];
+      filteredLeads.slice(0, 40).forEach((l, idx) => {
+        if (l.repliedText || l.status !== 'pending') return;
+        const ta = main.querySelector(`[data-lead-draft="${idx}"]`);
+        const txt = (ta?.value || l.draftReply || '').trim();
+        if (!txt || !checkDraftSafe(txt).safe) return;
+        batch.push({
+          workId: l.workId,
+          commentId: l.commentId,
+          authorName: l.authorName,
+          origText: l.text,
+          text: txt,
+          templateKey: ta?.dataset?.activeTpl || l.templateKey || 'dm_guide',
+        });
+      });
+      if (!batch.length) return PS.toast('当前列表没有待发送的合规草稿', 'warn');
+      PS.modal({
+        title: `确认批量回复 ${batch.length} 条评论`,
+        wide: true,
+        body: `<div class="stack">
+          <div class="sub" style="line-height:1.6">将通过抖音官方 CLI 串行限速发送以下 <b>${batch.length}</b> 条合规站内回复（已跳过已回复及含敏感词条目）。请抽检前几条确认无误：</div>
+          <div class="stack tight" style="max-height:280px;overflow:auto">
+            ${batch.slice(0, 8).map(it => `<div style="padding:8px 10px;border-radius:8px;background:var(--sunk);font-size:12.5px">
+              <div><b>@${PS.esc(it.authorName)}</b>：<span class="sub">${PS.esc(it.origText.slice(0, 60))}</span></div>
+              <div style="margin-top:3px;color:var(--ink)">↳ ${PS.esc(it.text)}</div>
+            </div>`).join('')}
+            ${batch.length > 8 ? `<div class="sub" style="text-align:center;font-size:12px">… 其余 ${batch.length - 8} 条将按相同合规策略发送</div>` : ''}
+          </div>
+        </div>`,
+        foot: `<button class="btn" data-close>取消</button><button class="btn primary" id="btnConfirmBatch">确认批量发送 (${batch.length} 条)</button>`,
+        onOpen(mb, close) {
+          mb.querySelector('#btnConfirmBatch').onclick = async e => {
+            const btn = e.currentTarget;
+            btn.disabled = true; btn.textContent = `正在限速发送 (${batch.length} 条)…`;
+            try {
+              const res = await PS.api('POST', '/api/ops/comments/batch-reply', {
+                items: batch.map(it => ({ workId: it.workId, commentId: it.commentId, text: it.text, templateKey: it.templateKey })),
+                confirmed: true,
+                delaySec: 0.5,
+              });
+              if (res.overview) PS.S.opsOverview = res.overview;
+              PS.save();
+              close();
+              PS.toast(`批量回复完成：成功 ${res.sent} 条，跳过 ${res.skipped} 条${res.failed ? `，失败 ${res.failed} 条` : ''} ✓`, res.failed ? 'warn' : 'good');
+              PS.pages.ops();
+            } catch (err) {
+              btn.disabled = false; btn.textContent = `确认批量发送 (${batch.length} 条)`;
+              PS.toast(err.message || '批量发送失败', 'warn');
+            }
+          };
+        },
+      });
+    });
+
+    main.querySelectorAll('[data-ignore-lead]').forEach(b => b.onclick = async () => {
+      const lead = filteredLeads[+b.dataset.ignoreLead];
+      try {
+        const res = await PS.api('POST', '/api/ops/comments/status', { workId: lead.workId, commentId: lead.commentId, status: 'ignored' });
+        if (res.overview) PS.S.opsOverview = res.overview;
+        PS.save();
+        PS.pages.ops();
+      } catch (err) { PS.toast(err.message || '操作失败', 'warn'); }
+    });
+  };
+
+  // ==================== 8. 运营 · 抖音 AI 分身控制台（#ops-avatar） ====================
+  let cachedAvatar = null;
+  PS.pages['ops-avatar'] = async function () {
+    const renderView = av => {
+      const scenes = av?.scenes || [];
+      const main = PS.shell('ops-avatar', [['运营', '#ops'], ['AI 分身控制台', '#ops-avatar']], `
+        <div class="ph">
+          <div>
+            <h1>抖音 AI 分身控制台</h1>
+            <p>24 小时端内被动承接粉丝私信与 AI 聊天（绝不主动群发私信），支持从「官方托管」无缝热切到「自己写代码定制」。</p>
+          </div>
+          <div class="acts">
+            <button class="btn" id="btnAvRefresh">${PS.icon('check', 'sm')}刷新实时状态</button>
+            <a class="btn primary" href="#ops">回到评论商机雷达 ›</a>
+          </div>
+        </div>
+
+        ${!av ? `<section class="card">${PS.skeleton ? PS.skeleton('正在从抖音官方 CLI 同步 AI 分身实时状态（约 10–25 秒）…', 4) : '<div class="sub">正在从抖音官方 CLI 读取 AI 分身实时状态…</div>'}</section>` : `
+          <section class="kpi-row" style="grid-template-columns:repeat(4,minmax(0,1fr))">
+            <div class="kpi-card">
+              <div class="kpi-lab">当前授权账号</div>
+              <div class="kpi-val" style="font-size:18px">${PS.esc(av.nickname || '未授权')}</div>
+              <div class="sub" style="font-size:11.5px;margin-top:4px">${av.ready ? '官方 CLI 已就绪' : '请先去系统页扫码连接'}</div>
+            </div>
+            <div class="kpi-card">
+              <div class="kpi-lab">分身状态</div>
+              <div class="kpi-val" style="font-size:18px;color:${av.exists ? 'var(--good)' : 'var(--wait)'}">${av.exists ? '已创建' : '生成中 / 未创建'}</div>
+              <div class="sub" style="font-size:11.5px;margin-top:4px">${PS.esc(av.hint || '')}</div>
+            </div>
+            <div class="kpi-card">
+              <div class="kpi-lab">已开通场景</div>
+              <div class="kpi-val">${av.activeCount || 0} / 3</div>
+              <div class="sub" style="font-size:11.5px;margin-top:4px">推荐先开「AI 聊天 + 私信」</div>
+            </div>
+            <div class="kpi-card">
+              <div class="kpi-lab">音色与定制代码</div>
+              <div class="kpi-val" style="font-size:18px">${av.hasVoice ? '已克隆音色' : '默认音色'}</div>
+              <div class="sub" style="font-size:11.5px;margin-top:4px">${av.hasCustomCode ? '已部署自建代码包' : '尚未部署自建代码（官方托管）'}</div>
+            </div>
+          </section>
+
+          <section class="card stack">
+            <div class="card-h">
+              <div>
+                <h3>三大端内承接场景（独立开关 · 合规被动触发）</h3>
+                <span class="sub">所有场景均由粉丝在抖音端内主动触发，支持先用「官方托管」跑通，再把单个场景热切到「自己写代码定制」</span>
+              </div>
+            </div>
+            <div class="stack">
+              ${scenes.map(sc => `<div class="row" style="padding:10px 12px;border-radius:10px;border:1px solid var(--line-soft);gap:10px;flex-wrap:wrap">
+                <div class="grow min0">
+                  <div class="row" style="gap:8px;flex-wrap:wrap">
+                    <b>${PS.esc(sc.label)}</b>
+                    <span class="pill ${sc.active ? 'good' : ''}">${PS.esc(sc.modeLabel)}</span>
+                  </div>
+                  <div class="sub" style="font-size:12px;margin-top:3px">${PS.esc(sc.desc)}</div>
+                </div>
+                <button class="btn ${sc.active ? '' : 'primary'} s" data-av-toggle="${PS.esc(sc.id)}" data-av-en="${sc.active ? '0' : '1'}" ${!av.ready ? 'disabled' : ''}>
+                  ${sc.active ? '关闭场景' : '开通（官方托管）'}
+                </button>
+              </div>`).join('')}
+            </div>
+          </section>
+
+          <section class="sys-2col">
+            <div class="card stack">
+              <div class="card-h" style="flex-wrap:wrap;gap:8px">
+                <h3>官方托管 · 在线人设</h3>
+                ${av.recommendedPersonaV2 ? `<button class="btn s" id="btnAvLoadV2" type="button">✨ 填入「3 阶转化承接版」人设</button>` : '<span class="pill">随时可改</span>'}
+              </div>
+              <textarea id="avProfileIn" rows="8" placeholder="等待官方按历史视频生成人设，或直接输入你的分身介绍与回复口径…">${PS.esc(av.profile || '')}</textarea>
+              <div class="row">
+                <span class="sub" style="font-size:12px">${av.profile ? '✓ 线上已生效（随时可编辑覆盖，无需锁定）' : '仅作用于「官方托管」场景，修改后需通过抖音内容审核'}</span>
+                <span class="grow"></span>
+                <button class="btn primary s" id="btnAvSaveProfile" ${!av.ready ? 'disabled' : ''}>保存并提交审核</button>
+              </div>
+            </div>
+
+            <div class="card stack">
+              <div class="card-h">
+                <h3>升级路线：自己写代码定制能走多远？</h3>
+                <span class="pill accent">开发者模式</span>
+              </div>
+              <ul class="sub" style="margin:0;padding-left:18px;line-height:1.75;font-size:13px">
+                <li><b>自定义开场白与推荐问题</b>：如「领功能清单」「预约 1v1 咨询」「看开源地址」一键点击触发。</li>
+                <li><b>私信 / AI 聊天直发官方卡片</b>：支持服务卡（含价格与跳转）、小程序卡、商品卡、作品卡、关注名片。</li>
+                <li><b>作品评论区精准筛选</b>：代码决定哪些评论回复、哪些跳过，避免刷屏。</li>
+                <li><b>补齐 L3 私信转化漏斗</b>：自建服务可统计关键词与卡片触发次数，反哺 Park Studio 复盘。</li>
+              </ul>
+            </div>
+          </section>
+        `}
+      `, 'wide');
+
+      main.querySelector('#btnAvRefresh')?.addEventListener('click', () => { cachedAvatar = null; PS.pages['ops-avatar'](); });
+      main.querySelectorAll('[data-av-toggle]').forEach(b => b.onclick = async () => {
+        const sc = b.dataset.avToggle;
+        const en = b.dataset.avEn === '1';
+        if (!confirm(`确认${en ? '开通（官方托管）' : '关闭'}「${b.closest('.row').querySelector('b').textContent}」场景吗？`)) return;
+        const origText = b.textContent;
+        b.disabled = true; b.textContent = en ? '开通中…' : '关闭中…';
+        try {
+          const res = await PS.api('POST', '/api/ops/avatar/scene', { scene: sc, enable: en, confirmed: true });
+          cachedAvatar = res.avatar || null;
+          PS.toast(`场景已${en ? '开通' : '关闭'} ✓`, 'good');
+          renderView(cachedAvatar);
+        } catch (err) {
+          b.disabled = false; b.textContent = origText;
+          PS.toast(err.message || '切换失败（若分身刚创建，请等待人设生成完成后再试）', 'warn');
+        }
+      });
+      main.querySelector('#btnAvLoadV2')?.addEventListener('click', () => {
+        const ta = main.querySelector('#avProfileIn');
+        if (ta && av.recommendedPersonaV2) {
+          ta.value = av.recommendedPersonaV2;
+          PS.toast('已填入「3 阶转化承接版」人设，核对微调后点「保存并提交审核」即可生效', 'good');
+        }
+      });
+      main.querySelector('#btnAvSaveProfile')?.addEventListener('click', async e => {
+        const btn = e.currentTarget;
+        const profile = (main.querySelector('#avProfileIn')?.value || '').trim();
+        if (!profile) return PS.toast('人设内容不能为空', 'warn');
+        if (!confirm('确认更新官方托管分身的在线人设？')) return;
+        btn.disabled = true; btn.textContent = '提交审核中…';
+        try {
+          const res = await PS.api('POST', '/api/ops/avatar/profile', { profile, confirmed: true });
+          cachedAvatar = res.avatar || null;
+          PS.toast('分身人设已保存并在抖音线上生效 ✓', 'good');
+          renderView(cachedAvatar);
+        } catch (err) {
+          btn.disabled = false; btn.textContent = '保存并提交审核';
+          PS.toast(err.message || '更新失败', 'warn');
+        }
+      });
+    };
+
+    renderView(cachedAvatar);
+    if (!cachedAvatar) {
+      try {
+        cachedAvatar = await PS.api('GET', '/api/ops/avatar');
+      } catch (err) {
+        cachedAvatar = { ok: false, ready: false, exists: false, scenes: [], hint: err.message || '读取失败' };
+      }
+      if ((location.hash || '').startsWith('#ops-avatar')) renderView(cachedAvatar);
+    }
   };
 })();

@@ -10,18 +10,18 @@
 [![FastAPI](https://img.shields.io/badge/FastAPI-local-009688.svg)](https://fastapi.tiangolo.com)
 [![MCP Server](https://img.shields.io/badge/MCP-15%20Tools%20%2B%20SSE-6e40c9.svg)](#agent-first--mcp-实时联动)
 [![macOS App](https://img.shields.io/badge/macOS-WKWebView%20DMG-111111.svg)](https://github.com/zinan92/park-studio/releases/latest)
-[![Tests](https://img.shields.io/badge/tests-55%20passed-22a06b.svg)](#验证与测试)
+[![Tests](https://img.shields.io/badge/tests-63%20passed-22a06b.svg)](#验证与测试)
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
 
-**开源本地、Agent-First 的主动多平台内容中控：把「目标 KPI → 单条 Item 生命周期 → 主动原片目录监听 & 24h/72h 爆款信号 → 内置剪辑 / Editroom 多轨精剪桥接 → 3 比例封面与中英本地化 → 官方平台 CLI 优先（抖音 `douyin-open-cli`）+ 12 平台并发 CDP 自动回退 → 全网真实触达复盘」收拢进本地 SQLite + 标准 MCP Server，数据 100% 留在你的硬盘。**
+**开源本地、Agent-First 的多平台内容中控：把「目标 KPI → AI 日报（置顶 💰 搞钱与增长亮点）与每日增量自动转写/拆解对标库 → 单条 Item 生命周期 → 内置剪辑 / Editroom 多轨精剪桥接 → 3 比例封面与中英本地化 → 抖音官方 CLI (`v1.0.11`) 能力路由 + 12 平台并发 CDP 自动回退 → 运营转化漏斗与抖音 AI 分身控制台 → 全网真实触达复盘」收拢进本地 SQLite + 标准 MCP Server，数据 100% 留在你的硬盘。**
 
-[Agent-First + MCP](#agent-first--mcp-实时联动) · [长什么样](#长什么样) · [核心理念](#核心理念) · [快速开始](#快速开始) · [架构](#架构) · [安全边界](#安全边界) · [API 参考](#api-参考) · [For AI Agents](#for-ai-agents)
+[官网与在线演示](https://xuanti.park-ai-intel.com/) · [Agent-First + MCP](#agent-first--mcp-实时联动) · [长什么样](#长什么样) · [核心理念](#核心理念) · [快速开始](#快速开始) · [架构](#架构) · [安全边界](#安全边界) · [API 参考](#api-参考) · [For AI Agents](#for-ai-agents)
 
 </div>
 
 ---
 
-<p align="center"><img src="docs/screenshots/hero.jpg" alt="Park Studio 双模式本地剪辑工作台首屏" width="920"></p>
+<p align="center"><img src="docs/screenshots/hero.jpg" alt="Park Studio 中控大屏与 6 大工作台首屏" width="920"></p>
 <p align="center"><sub>Park Studio：原生本地 FastAPI + SQLite + 标准 MCP Server + SSE 实时联动看板，支持直接从浏览器 <code>localhost:8792</code> 或 macOS 原生桌面壳使用。</sub></p>
 
 ```text
@@ -69,14 +69,14 @@ park-studio mcp config                # 查看标准 JSON / TOML 配置片段
 - **中间「数据趋势」**：左侧看全平台总粉丝占比构成条，右侧一键切换 **每期触达（播放量）** / **每日涨掉粉（双向柱状图）** / **累计总粉丝**。
 - **底部「各平台趋势」**：支持 **12 平台按需启用**（抖音、小红书、B 站、视频号、YouTube、X、公众号、TikTok、Instagram、Threads、LinkedIn、Meta），已接入平台同时展示真实粉丝与实测总播放，未接入平台安静显示「未接入」。
 
-### 2. 工厂流水线 + 3 套声明式 SOP 模板
-全站收敛为 5 个极简顶栏工作台，单条内容在写稿 / 审稿 / 剪辑 / 打包 / 发布顶部共用统一 6 工位进度条：
+### 2. 工厂流水线 + 6 大极简工作台 + 3 套声明式 SOP 模板
+全站收敛为 6 个极简顶栏工作台，单条内容在写稿 / 审稿 / 剪辑 / 打包 / 发布顶部共用统一 6 工位进度条：
 
 ```text
-[ 中控（总览 · 流水线/回收站） | 选题（日报/对标 · 选题与写稿） | 剪辑（剪辑工作台 · 视觉素材库） | 发布（标题封面 · 一键填表） | 复盘（同龄/抖音深度分析 · 转化归因） ]
+[ 中控（总览 · 流水线/回收站） | 选题（日报/对标 · 选题与写稿） | 剪辑（剪辑工作台 · 视觉素材库） | 发布（标题封面 · 一键填表） | 运营（转化漏斗 · 评论雷达 · AI 分身） | 复盘（同龄/抖音深度分析） ]
 ```
 
-内置 3 套数据驱动 SOP：`talk_video`（口播视频主流程）、`screen_or_broll`（非口播/录屏混剪）、`text_card`（纯图文/英文短帖）。
+内置 3 套数据驱动 SOP：`talk_video`（口播视频主流程）、`screen_or_broll`（非口播/录屏混剪）、`text_card`（纯图文/英文短帖）；全站配备毛玻璃自定义下拉组件、顶部流光活动条、右下角实时任务计时胶囊与可静音 Web Audio 点击微交互反馈。
 
 ---
 
@@ -89,7 +89,7 @@ park-studio mcp config                # 查看标准 JSON / TOML 配置片段
 | | |
 |---|---|
 | ![找日报与对标](docs/screenshots/01-source.jpg) | ![选题池与写稿骨架](docs/screenshots/01-topics.jpg) |
-| **输入（in）**：只读挂载本地 Obsidian 日报、搞钱机会卡、对标爆款库（支持贴任意视频链接自动抓字幕 + 7 角度拆解），一键 `+ 加入选题`。 | **推进**：明确区分「草稿中」与「已定稿 · 待开拍」，支持全屏提词器、本机 AI 钩子与三路审稿。 |
+| **输入（in）**：只读挂载本地 Obsidian AI 日报（自动置顶 **💰 搞钱与增长亮点**，仅提炼变现金额与粉丝/播放/用户增长数据）与对标爆款库（支持贴主页/口令/单条视频反查作者、抖音雪花 ID 还原真实发布时间、历史归档 + 每日增量自动转写与 AI 拆解），一键 `+ 加入选题`。 | **推进**：明确区分「草稿中」与「已定稿 · 待开拍」，支持全屏提词器、本机 AI 钩子与三路审稿。 |
 
 ### 02 · 剪辑（双模式本地剪辑台）与 发布（12 平台按需半自动填表）
 
@@ -98,19 +98,22 @@ park-studio mcp config                # 查看标准 JSON / TOML 配置片段
 | ![双模式本地剪辑台](docs/screenshots/02-cut.jpg) | ![12 平台自研 CDP 自动填表](docs/screenshots/03-publish.jpg) |
 | **双模式剪辑**：默认「一键粗剪」（`mlx-whisper` 离线转写 → 删口误/压停顿/挑 Hook → `-16 LUFS` 渲染 + 英文 `.srt`）；切「高级动效」支持轻/中/重档位与独立剪辑 Agent 排镜头表；内置 2,656 款紧凑缩略图视觉素材库（含 124 款视频模板悬停预览）。 | **输出（out）**：6 动机备选标题 + 1 秒本地抽帧 3 比例封面 + 分平台中/英文与视频/图文/纯文字策略 + 专用 Chrome 严格回读校验填表，国内 4 家严格「只填不点发」。 |
 
-### 03 · 诚实空态与 Obsidian 知识库
+### 03 · 运营转化闭环（漏斗 · 评论雷达 · 抖音 AI 分身）与 诚实复盘
 
 | | |
 |---|---|
-| ![复盘空态展示](docs/screenshots/04-review-empty.jpg) | ![Obsidian 三栏知识库](docs/screenshots/05-kb.jpg) |
-| **零假数据与深度复盘**：尚未采集时如实空态；采集后自动做跨平台单期归并（支持手动合并/拆分）、抖音 2s 留存 / 5s 完播 / 均看 / 封面点击 / 单条涨粉体检与可视化高管周报。 | **知识库**：3 栏只读视图直观展示挂载的 Obsidian 文件夹，按文件夹控制 AI 参考范围。 |
+| ![运营转化漏斗与抖音 AI 分身](docs/screenshots/08-ops.jpg) | ![复盘与数据洞察](docs/screenshots/04-review-empty.jpg) |
+| **运营闭环**：按高意向潜客与转化率（Keep vs. Revisit）评估单条作品、评论区统计需求聚类与内联 `钩/干/问` 切换、兼容 `douyin-open-cli v1.0.11` 创作者中心回评流，以及官方托管 **抖音 AI 分身控制台**（三大端内场景独立开关 + 3 阶转化人设）。 | **零假数据与深度复盘**：尚未采集时如实空态；采集后自动做跨平台单期归并（支持手动合并/拆分）、抖音 2s 留存 / 5s 完播 / 均看 / 封面点击 / 单条涨粉体检与可视化高管周报。 |
 
-### 04 · 系统总览（12 平台体检 + MCP 一键接入 + Agent 拆分）
+### 04 · Obsidian 知识库与系统总览（12 平台体检 + MCP 一键接入）
 
 | | |
 |---|---|
-| ![系统总览与平台体检](docs/screenshots/06-settings.jpg) | ![中控大屏完整视图预览](docs/screenshots/07-dashboard-full.jpg) |
-| **系统台**：一屏看清守护进程、Obsidian 挂载、专用 Chrome `:9333`、12 平台开关、全局/剪辑 Agent 拆分与 **MCP 一键接入（Antigravity / Claude Code / Codex）**。 | **中控大屏**：顶部「当前推进 + 目标进度 KPI」，中间「数据趋势（每期触达 / 涨掉粉 / 总粉丝）」，底部各平台实测卡片。 |
+| ![Obsidian 三栏知识库](docs/screenshots/05-kb.jpg) | ![系统总览与平台体检](docs/screenshots/06-settings.jpg) |
+| **知识库**：3 栏只读视图直观展示挂载的 Obsidian 文件夹，按文件夹控制 AI 参考范围。 | **系统台**：一屏看清守护进程、Obsidian 挂载、专用 Chrome `:9333`、12 平台开关、抖音 CLI 扫码登录、全局/剪辑 Agent 拆分与 **MCP 一键接入（Antigravity / Claude Code / Codex）**。 |
+
+<p align="center"><img src="docs/screenshots/07-dashboard-full.jpg" alt="中控大屏完整视图预览" width="920"></p>
+<p align="center"><sub>中控大屏完整视图：顶部「当前推进 + 目标进度 KPI」，中间「数据趋势（每期触达 / 涨掉粉 / 总粉丝）」，底部 12 平台实测卡片。</sub></p>
 
 ---
 
@@ -190,12 +193,13 @@ park-studio cookies import ~/Downloads/park-cookies.json
 
 | 模块 | 核心能力 | 交付产物 |
 |---|---|---|
-| **中控 & 主动收件箱（M2）** | 唯一在制焦点卡、每周发布 KPI（默认 3 条/周）+ 30 天触达目标倒推公式、**原片监听目录（`~/Movies/ParkStudio/Inbox` 丢入 `.mp4` 自动转写并出 6 标题）**、**24h/72h 爆款信号巡检**、静默时段护栏（默认 `17:30–11:00` 不弹窗不推飞书）与 **流水线 · 回收站** | 目标进度盘、首页主动收件箱、Clean Slate 回收站 |
+| **中控 & 后台巡检引擎** | 唯一在制焦点卡、每周发布 KPI（默认 3 条/周）+ 30 天触达目标倒推公式、静默后台巡检（原片监听目录 `~/Movies/ParkStudio/Inbox`、每日对标同步与近 7 天新片自动转写拆解、24h/72h 爆款信号、静默护栏 `17:30–11:00`）与 **流水线 · 回收站** | 目标进度盘、Clean Slate 回收站、实时活动进度胶囊 |
 | **Agent MCP & SSE** | **15 个标准 MCP Tools**（零额外依赖 stdio）、3 套 SOP 模板、严格人机硬边界、`GET /api/events` SSE 面板实时联动 | 外部 Agent 直接驱动整条流程，面板边聊边预览 |
-| **选题与素材** | Obsidian 日报 / 搞钱卡 / 知识库只读挂载、贴链接抓字幕 + 7 角度对标拆解、2,656 款紧凑视觉素材库（含 124 款做视频样片悬停预览）、三路审稿 | 选题卡片、口播定稿、标准工程目录 |
+| **选题 · 搞钱亮点 · 自动对标** | Obsidian AI 日报（自动置顶 **💰 搞钱与增长亮点**，只抽变现金额与涨粉/播放/用户增长数字）、智能对标解析（主页/口令/单条视频反查作者 + 对标/老师分类 + 抖音雪花 ID 还原真实发布时间 + 历史归档 & 每日增量自动转写拆解）、2,656 款紧凑视觉素材库与三路审稿 | 选题卡片、口播定稿、原地拆解+逐字稿、标准工程目录 |
 | **双模式剪辑 + Editroom 桥接** | 一键粗剪（`mlx-whisper` / `faster-whisper` 转写 → 删口误/压停顿/挑 Hook → `-16 LUFS` 渲染 + 英文 `.srt`）、**最后阶段可选直连 Editroom MCP（`:47920`）装配多轨时间轴供 GUI 微调并回流成片** | `faststart` 成片 `.mp4` + 帧对齐 `editSpec` + `worktable.json` |
-| **官方 CLI 优先 + 12 平台并发发布** | **统一 `PlatformCLIAdapter` 插件层（官方 CLI 优先，未授权自动回退 Chrome CDP）——首批接入抖音官方 `douyin-open-cli`（视频 + 自定义封面 + 标题官方上传，强制确认后才提交）**；其余平台支持并发上传 + 单一串行 UI 队列 + 流式等封面 + 断点续传 + DOM 防误触与用户接管急停 | 3 比例封面、英文图文卡、`publish.json`、断点快照、官方投稿回执或提交前截图 |
-| **全网真实复盘** | 抖音（官方 CLI / CDP 含 2s 留存 / 5s 完播 / 均看 / 封面点击 / 单条涨粉）、小红书、B 站、视频号、YouTube、X、公众号、LinkedIn 等真实采数；手动合并/拆分期次；可视化高管周报；`中 / EN` 双语界面 | 同龄复盘表、留存散点图、可复制高管周报 |
+| **官方 CLI 能力路由 + 12 平台并发发布** | **统一 `PlatformCLIAdapter` 能力路由层（适配 `douyin-open-cli v1.0.11`：作品/转写/收藏/AI 分身走官方 CLI，已下架接口自动回退 Chrome CDP）**；支持并发上传 + 单一串行 UI 队列 + 流式等封面 + 断点续传 + DOM 防误触与用户接管急停 | 3 比例封面、英文图文卡、`publish.json`、断点快照、提交前存档图 |
+| **运营转化闭环 & 抖音 AI 分身** | 单条作品转化效率榜（Keep vs. Revisit）、评论区高意向与需求聚类雷达（内联 `钩/干/问` 切换 + 创作者中心回评流）、官方托管 **抖音 AI 分身控制台**（AI 聊天 / 私信 / 评论区 `@` 触发三大场景独立开关 + 3 阶转化人设） | 高意向线索池、需求聚类看板、AI 分身在线配置 |
+| **全网真实复盘** | 抖音（CLI + CDP 混合合并，含 2s 留存 / 5s 完播 / 均看 / 封面点击 / 单条涨粉）、小红书、B 站、视频号、YouTube、X、公众号、LinkedIn 等真实采数；手动合并/拆分期次；可视化高管周报；`中 / EN` 双语界面 + 全站微交互与点击音效 | 同龄复盘表、留存散点图、可复制高管周报 |
 
 ---
 
@@ -225,9 +229,10 @@ park-studio cookies import ~/Downloads/park-cookies.json
 | `POST` | `/api/workflow/produce` | 按拍板出片（Editroom 在线且中/重动效时交棒多轨时间轴，否则直出封面与全平台文案） |
 | `POST` | `/api/workflow/sync-editroom-export` | 回流 Editroom GUI 微调导出的成片路径，自动续跑封面与文案打包 |
 | `POST` | `/api/workflow/prepare-publish` | 统一触发官方 CLI 预检 / 专用 Chrome 并行填表（带断点续传、流式等封面与防误触保护） |
-| `GET/POST` | `/api/cli-adapters` · `/api/cli-adapters/{pid}/login-begin` | 查看各平台官方 CLI 适配器状态（首批：抖音 `douyin-open-cli`）与扫码登录 |
-| `POST` | `/api/publish/{id}/commit-cli` | 经人类明确确认（`confirmed=true`）后，通过平台官方 CLI 上传视频/封面并正式投稿 |
-| `GET/POST` | `/api/inbox` · `/api/proactive/scan` | 读取首页主动收件箱、处理提醒，或手动触发原片目录与 24h/72h 爆款/KPI 巡检 |
+| `GET/POST` | `/api/cli-adapters` · `/api/cli-adapters/{pid}/login-begin` | 查看各平台官方 CLI 能力路由状态（`douyin-open-cli v1.0.11`）与内联二维码扫码登录 |
+| `GET/POST` | `/api/ops/overview` · `/api/ops/avatar` · `/api/ops/comments/*` | 运营转化漏斗、评论区高意向与需求聚类雷达、抖音官方 AI 分身三大场景开关与人设保存 |
+| `POST` | `/api/benchmarks/accounts/resolve` · `/api/benchmarks/auto-teardown` | 智能解析主页/口令/单条视频反查作者，以及按真实发布日触发近 7 天新片自动转写与 AI 拆解 |
+| `GET/POST` | `/api/inbox` · `/api/proactive/scan` | 后台主动巡检（原片监听、每日对标同步+自动拆解、24h/72h 爆款信号）与提醒队列 |
 | `GET/POST` | `/api/editroom/status` · `/api/editroom/install-mcp` | 探测本机 Editroom 在线状态或一键写入 Editroom MCP 配置 |
 | `GET` | `/api/pipeline` | 获取进行中流水线 + 统一回收站/已归档列表 |
 | `POST` | `/api/lifecycle/archive` | 归档已发作品进复盘，或移出放弃项进回收站 |
@@ -247,8 +252,9 @@ park-studio/
 │   ├── mcp_server.py     # 标准 MCP Server（JSON-RPC 2.0 over stdio · 15 Tools + 一键安装）
 │   ├── events.py         # 线程安全 SSE Live Canvas 事件总线
 │   ├── editroom.py       # Editroom MCP 最后阶段桥接、在线探测与帧对齐 editSpec 编译
-│   ├── platform_cli.py   # 统一官方平台 CLI 适配器层（CLI 优先 → CDP 自动回退，首批抖音）
-│   ├── proactive.py      # Milestone 2 主动引擎（原片目录监听、24h/72h 爆款信号、收件箱、静默时段）
+│   ├── platform_cli.py   # 统一官方平台 CLI 能力路由层（适配 douyin-open-cli v1.0.11 → CDP 自动回退）
+│   ├── operations.py     # 运营转化漏斗、评论高意向与需求聚类雷达、抖音官方 AI 分身控制台
+│   ├── proactive.py      # 后台巡检引擎（原片监听、每日对标增量自动转写拆解、24h/72h 爆款信号、静默时段）
 │   ├── daemon.py         # macOS launchd 开机后台常驻守护（继承 PATH 与环境变量）
 │   ├── ai.py             # 多后端 AI 引擎（Gemini API 自动重试 / agy / Claude / Codex / API）
 │   ├── cutter.py         # 双模式本地剪辑引擎 + 后台任务队列 + 自动落盘
@@ -256,25 +262,25 @@ park-studio/
 │   ├── videocut.py       # 停顿/重来/语气词分析与 ffmpeg 滤镜图 + ASS 字幕
 │   ├── cdp.py            # 100% MIT 自研 Chrome DevTools Protocol 客户端 + Cookie 导出/导入
 │   ├── publisher.py      # 官方 CLI + 12 平台并发 CDP 发布引擎（断点续传、流式等封面、安全守卫）
-│   ├── metrics.py        # 官方 CLI 优先 / CDP 回退的作品触达、留存采集与每周 KPI 计算
-│   ├── benchmarks.py     # 对标爆款库、贴链接抓字幕与 3 层 7 角度拆解
+│   ├── metrics.py        # 官方 CLI + CDP 混合合并的作品触达、留存采集与每周 KPI 计算
+│   ├── benchmarks.py     # 智能对标解析、雪花 ID 真实发布日还原、每日增量自动转写与 7 角度拆解
 │   ├── materials.py      # 2,656 款紧凑视觉素材库（含视频样片悬停预览）
-│   ├── vault.py          # Obsidian 只读扫描与知识库检索
-│   └── static/           # 原生零构建前端（Apple Liquid Glass 悬浮双栏 + SSE + 主动收件箱）
+│   ├── vault.py          # Obsidian 只读扫描、AI 日报 💰 搞钱与增长亮点提取与知识库检索
+│   └── static/           # 原生零构建前端（玻璃态下拉、实时活动进度胶囊、Web Audio 交互音效 + SSE）
 ├── desktop/macos/        # 原生 Swift WKWebView 桌面壳源码
-├── scripts/              # 安装脚本、DMG 打包脚本与 README 截图复现脚本
-└── tests/                # 55 项端到端自动化测试
+├── scripts/              # 安装脚本、DMG 打包脚本、官网同步部署与 README 截图复现脚本
+└── tests/                # 63 项端到端自动化测试
 ```
 
 ---
 
 ## 验证与测试
 
-仓库自带 **[55 项端到端测试](tests/)**（覆盖 15 个 MCP 工具协议、SOP 状态机与 SSE 广播、Editroom 最后阶段交棒与帧对齐 `editSpec`、并发发布器/断点续传/流式等封面/防误触与用户接管守卫、Milestone 2 原片监听/24h-72h 爆款信号/静默护栏、官方平台 CLI 优先与 Chrome CDP 回退、以及真实 `ffmpeg` 合成渲染）：
+仓库自带 **[63 项端到端测试](tests/)**（覆盖 15 个 MCP 工具协议、SOP 状态机与 SSE 广播、Editroom 交棒、并发发布与防误触守卫、AI 日报搞钱增长亮点提取、抖音雪花 ID 真实发布日还原与每日增量自动拆解、`douyin-open-cli v1.0.11` 能力路由与运营转化漏斗、以及真实 `ffmpeg` 合成渲染）：
 
 ```bash
 PYTHONPATH=src python3 -m pytest -v
-# ==================== 55 passed ====================
+# ==================== 63 passed ====================
 ```
 
 ---

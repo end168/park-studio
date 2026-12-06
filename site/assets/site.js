@@ -92,29 +92,30 @@
 
   const I18N = {
     zh: {
-      title: 'Park Studio · 开源本地内容生产线（12 平台按需分发 · 零 API 费）',
-      desc: '100% MIT 开源本地内容工作台：一个人顶 4 人内容团队，每天只挑 1 条好题穿透 12 个平台，数据 100% 留在硬盘。附 ¥199 实战微信群与企业定制开发案例。',
-      nav: { features: '五个视图', charts: '核心卖点', ai: 'AI 协作', deploy: '本地部署', community: '社群与定制', docs: '文档', demo: '在线演示', langLabel: 'EN' },
+      title: 'Park Studio · 开源本地 Agent-First 内容生产线（12 平台按需分发 · MCP · 零 API 费）',
+      desc: '100% MIT 开源本地 Agent-First 内容工作台：中控、选题（含搞钱与增长亮点 + 每日自动对标拆解）、剪辑、12 平台安全填表、运营与抖音 AI 分身、全网复盘。内置 15 工具 MCP + SSE 实时画布，数据 100% 留在硬盘。',
+      nav: { features: '六个视图', charts: '核心卖点', ai: 'AI & MCP', deploy: '本地部署', community: '社群与定制', docs: '文档', demo: '在线演示', langLabel: 'EN' },
       hero: {
-        eyebrow: '100% MIT 开源 · GitHub 免费获取 · 12 平台按需分发 · 零 API 费',
+        eyebrow: '100% MIT 开源 · 15 Tools MCP + SSE 实时画布 · 12 平台按需分发 · 零 API 费',
         h1a: '一个人，',
         h1b: '顶一个 4 人内容团队。',
-        lead: '每天只从日报和 Obsidian 里挑 1 条最值得讲的选题，在本地完成写稿、离线粗剪与 12 平台按需安全填表。代码全部开源，数据永远留在你的硬盘。',
+        lead: '从 AI 日报与自动拆解的对标库里每天挑 1 条好题，在本地完成写稿、离线粗剪、12 平台按需安全填表、运营漏斗与抖音 AI 分身承接。内置标准 MCP，数据永远留在你的硬盘。',
         ctaDemo: '在线演示',
         ctaDeploy: '免费开源部署',
         subJoin: '不想折腾终端？',
         subLink: '¥199 预约 Mac 桌面签名版 · 加入实战群 / 聊团队定制 →',
       },
       features: {
-        eyebrow: '五个视图',
-        h2: '一套工作台，五个视图',
-        lead: '中控、选题、剪辑、发布、复盘，同一条内容从早上定题到发后复盘不切软件。',
+        eyebrow: '六个视图',
+        h2: '一套工作台，六个视图',
+        lead: '中控、选题、剪辑、发布、运营、复盘，同一条内容从早上定题到发后转化与复盘不切软件。',
         tabs: [
-          { key: 'hub', label: '中控', h3: '打开第一屏，就知道今天停在哪一步', p: '顶部「正在做」推进条直达当前剪辑进度、待点发平台与今日 AI 日报；下方呈现已勾选平台的真实粉丝增长与 AI 一句话人话结论。', linkText: '了解中控与运营大屏 →', linkHref: 'docs/#hub' },
-          { key: 'topic', label: '选题', h3: '只读接入 Obsidian，每天早上只挑 1 条最好的题', p: '按期解析 AI 日报、搞钱日报与开发日报，同步对标爆款库（按「比平时火几倍」排序并一键 AI 拆解）。直连本机 Agent 生成钩子与三路审稿诊断。', linkText: 'Obsidian 只读与选题流程 →', linkHref: 'docs/#topic' },
-          { key: 'cut', label: '剪辑', h3: '一键粗剪 + 高级镜头表，双模式本地出片', p: '离线 mlx-whisper / faster-whisper 转写，自动标出口误与气口，ffmpeg 两遍 -16 LUFS 与 ASS 字幕烧录；高级模式导出 worktable.json 交给独立剪辑 Agent。', linkText: '双模式本地剪辑说明 →', linkHref: 'docs/#cut' },
-          { key: 'publish', label: '发布', h3: '12 平台按需勾选，国内 4 家严格只填不点发', p: '首次引导自由勾选你常用的平台（没勾的彻底隐藏）。独立专用 Chrome（:9333）自动传视频、封面与话题并存档截图，国内 4 平台停在发布按钮前由你亲自点发。', linkText: '12 平台安全护栏说明 →', linkHref: 'docs/#publish' },
-          { key: 'review', label: '复盘', h3: '1 / 3 / 7 天同龄对比，每一期都能越做越好', p: '自动采集已启用平台的实测播放与涨粉，按发布后同龄天数横向对照历史中位数，附抖音时长 × 播放散点图一眼定位 3× 爆款黄金时长。', linkText: '多平台采数与复盘算法 →', linkHref: 'docs/#review' },
+          { key: 'hub', label: '中控', h3: '打开第一屏，盯紧唯一在制主线与 30 天触达目标', p: '顶部双主卡呈现当前唯一在制项与每周发布 KPI / 30 天触达倒推公式；下方实时聚合 12 平台粉丝构成、每期实测触达与每日涨掉粉趋势，并配备全站实时活动进度胶囊与点击微交互反馈。', linkText: '了解中控与目标大屏 →', linkHref: 'docs/#hub' },
+          { key: 'topic', label: '选题', h3: 'AI 日报置顶「搞钱与增长亮点」+ 每日自动对标拆解', p: '只读接入 Obsidian AI 日报（自动提炼变现金额与粉丝/播放/用户增长数字）；对标库支持贴主页/口令/单条视频反查作者，雪花 ID 还原抖音真实发布日，历史老片静默归档、每日新片自动转写 + AI 拆解。', linkText: 'Obsidian 只读与智能对标流程 →', linkHref: 'docs/#topic' },
+          { key: 'cut', label: '剪辑', h3: '一键粗剪 + 高级镜头表 + Editroom 多轨精剪桥接', p: '离线 mlx-whisper / faster-whisper 转写，自动标出口误与气口，ffmpeg 两遍 -16 LUFS 与 ASS 字幕烧录；高级模式支持导出 worktable.json 或直连 Editroom MCP 装配多轨时间轴，内置 2,656 款精选视觉素材。', linkText: '双模式本地剪辑与 Editroom 桥接 →', linkHref: 'docs/#cut' },
+          { key: 'publish', label: '发布', h3: '6 动机标题 + 3 比例封面 + 12 平台按需安全填表', p: '一键生成 6 动机标题与 3 比例封面；抖音官方 CLI（v1.0.11）按能力路由 + 独立专用 Chrome（:9333）并发填表并存档提交前截图，国内 4 平台严格停在发布按钮前由你亲自点发。', linkText: '12 平台安全护栏说明 →', linkHref: 'docs/#publish' },
+          { key: 'ops', label: '运营', h3: '单条转化漏斗 + 评论区需求雷达 + 抖音官方 AI 分身', p: '用真实转化率而非纯播放评估作品（Keep vs. Revisit）；自动聚类评论区高意向需求并提供合规回评工作流；直连抖音官方 AI 分身控制台，一键开关 AI 聊天 / 私信 / 评论区 @ 触发托管与 3 阶转化人设。', linkText: '运营闭环与抖音 AI 分身文档 →', linkHref: 'docs/#ops' },
+          { key: 'review', label: '复盘', h3: '1 / 3 / 7 天同龄对比与抖音深度留存体检', p: '自动采集已启用平台的实测播放与涨粉（支持手动合期/拆期），按发布后同龄天数横向对照历史中位数，附抖音 2s 留存 / 5s 完播 / 时长 × 播放 3× 散点图与可视化高管周报。', linkText: '多平台采数与复盘算法 →', linkHref: 'docs/#review' },
         ],
       },
       selling: {
@@ -134,23 +135,23 @@
         guardSub: '全网高密度生图风格、视频动效样片与爆款模板都已整理进工作台——自己全网搜几天根本找不到，打开直接套用。',
       },
       ai: {
-        eyebrow: 'AI 协作 · 每一步都可替换',
-        h2: '接入你电脑里已有的任何 AI，每个环节都能自由换 Skill',
-        lead: '不绑定任何一家云端模型或固定套路。海内外你电脑里装好的 AI 全都能接，写作、剪辑、生图每一步都可以替换成你最顺手的 Skill。',
-        leftEyebrow: '模块化可插拔流水线',
-        leftH3: '写作、剪辑、AI——想换哪个换哪个',
+        eyebrow: 'Agent-First · MCP + 可插拔 Skill',
+        h2: '原生 15 工具 MCP + SSE 实时画布，每个环节都能自由换 Skill',
+        lead: '内置零外部依赖的标准 MCP Server，接进 Antigravity / Claude Code / Codex / Cursor 边对话边驱动全流程，浏览器画布实时刷新；写作、剪辑、生图每一步都能替换成你自己的 Skill。',
+        leftEyebrow: '标准 MCP + 可插拔流水线',
+        leftH3: '一行命令接入本机 Agent，写作与剪辑 Skill 随时替换',
         leftList: [
-          '支持海外与国内全部主流 AI：Gemini CLI、Claude Code、Codex、Antigravity、WorkBuddy、豆包、千问 Agent',
-          '写作步骤自由替换：可用 park-writing、DB skill，也可以换成符合你自己写作习惯的 Skill',
-          '视频步骤自由替换：可用 video-shotcraft、park-video-v2、OpusClip 或你自己的剪辑工作流',
+          '一行 park-studio mcp install 接入 Antigravity / Claude Code / Codex / Cursor，同时兼容 Gemini CLI、WorkBuddy、豆包、千问 Agent',
+          '清晰人机边界：选题写稿与最终发布权归人；Agent 负责转写粗剪、6 标题、3 比例封面、对标增量拆解与安全填表',
+          '写作与剪辑 Skill 自由插拔：支持 Editroom MCP 多轨精剪桥接、video-shotcraft 或你的自有工作流',
         ],
-        leftLink: '查看 Agent 与 Skill 接入文档 →',
+        leftLink: '查看 MCP 与 Agent 接入文档 →',
         leftFoot: '零云端中转 · Obsidian 严格只读 · 你的稿件与 Key 只存在 ~/.park-studio/',
-        rightEyebrow: '统一工程目录 + 本地 REST API',
+        rightEyebrow: '统一工程目录 + MCP & REST API',
         rightH3: '不管你换哪个 Skill，产出都自动接上 12 平台发布',
-        rightP: '从定稿自动按统一规范建目录。无论你用哪个 AI 或 Skill 产出成片、三套封面和文案，只要写进 final/上传/，Park Studio 立刻识别并触发你勾选的平台安全填表。',
-        rightBubble: '用我习惯的写作 Skill 改完稿，接 video-shotcraft 出片，再填好我启用的 12 个平台草稿',
-        rightLink: '工程目录规范与 REST API →',
+        rightP: '从定稿自动按统一规范建目录。无论你用 MCP 对话还是自有 Skill 产出成片、三套封面和文案，只要写进 final/上传/，Park Studio 立刻通过 SSE 实时刷新并触发你勾选的平台安全填表。',
+        rightBubble: '帮我把刚拍的原片转写粗剪、出 6 个动机标题和 3 比例封面，再填好我启用的 12 个平台草稿',
+        rightLink: '工程目录规范与 MCP / API →',
       },
       deploy: {
         eyebrow: '开源免费部署',
@@ -249,29 +250,30 @@ open "dist/Park Studio.app"`,
       },
     },
     en: {
-      title: 'Park Studio · Open-Source Local Content Pipeline (12 Platforms · Zero API Fees)',
-      desc: '100% MIT open-source local content studio: replace a 4-person content team, turn 1 daily topic into 12-platform distribution, 100% local.',
-      nav: { features: 'Five Views', charts: 'Why Local', ai: 'AI Agents', deploy: 'Self-host', community: 'Community & Custom', docs: 'Docs', demo: 'Live demo', langLabel: '中文' },
+      title: 'Park Studio · Open-Source Agent-First Local Creator OS (12 Platforms · MCP · Zero API Fees)',
+      desc: '100% MIT open-source Agent-First local content OS: 6 workbenches, 15-tool MCP + SSE live canvas, daily benchmark auto-teardown, dual-mode cut, 12-platform safe autofill, Operations & Douyin AI Avatar.',
+      nav: { features: 'Six Views', charts: 'Why Local', ai: 'AI & MCP', deploy: 'Self-host', community: 'Community & Custom', docs: 'Docs', demo: 'Live demo', langLabel: '中文' },
       hero: {
-        eyebrow: '100% MIT Open Source · Free on GitHub · 12 Opt-In Platforms · Zero API Fees',
+        eyebrow: '100% MIT Open Source · 15-Tool MCP + SSE Live Canvas · 12 Opt-In Platforms · Zero API Fees',
         h1a: 'One creator,',
         h1b: 'a 4-person content team.',
-        lead: 'Pick 1 winning topic each morning from daily briefs and Obsidian — script, offline rough-cut, and safely autofill up to 12 platforms locally. Fully open source on GitHub.',
+        lead: 'Pick 1 winning topic each morning from AI briefs & auto-torn-down benchmarks — script, offline rough-cut, safely autofill 12 platforms, and manage conversion funnels & AI Avatar locally.',
         ctaDemo: 'Live demo',
         ctaDeploy: 'Self-host free',
         subJoin: 'Skip the terminal?',
         subLink: 'Pre-order Signed Mac App (¥199) · Join Group / Custom Builds →',
       },
       features: {
-        eyebrow: 'Five Views',
-        h2: 'One studio, five views',
-        lead: 'Overview, Topics, Cut, Publish, Review — follow every episode end to end without switching tools.',
+        eyebrow: 'Six Views',
+        h2: 'One studio, six views',
+        lead: 'Overview, Topics, Cut, Publish, Operations, Review — follow every episode from morning ideation to conversion without switching tools.',
         tabs: [
-          { key: 'hub', label: 'Overview', h3: 'Open the first screen and know exactly where you left off', p: 'Jump straight to your active cut, pending publish confirmations, and today\'s brief alongside live growth across your selected platforms.', linkText: 'Explore Command Hub →', linkHref: 'docs/#hub' },
-          { key: 'topic', label: 'Topics', h3: 'Read-only Obsidian briefs — pick 1 great topic each morning', p: 'Parses daily briefings and breakout benchmark videos ranked by channel multiplier, then runs hooks and 3-axis audits on your local Coding Agent.', linkText: 'Obsidian & Sourcing →', linkHref: 'docs/#topic' },
-          { key: 'cut', label: 'Cut', h3: 'One-click rough cut or Spec Table motion workflow', p: 'Offline mlx-whisper transcription flags retakes and pauses before two-pass -16 LUFS & ASS subtitle rendering, or hands off worktable.json to a Cut Agent.', linkText: 'Dual-mode local cutting →', linkHref: 'docs/#cut' },
-          { key: 'publish', label: 'Publish', h3: '12 opt-in platforms with strict human guardrails', p: 'Pick only the platforms you publish to. Isolated Chrome (:9333) uploads video, covers, and tags with JPEG proof while pausing before final publish on CN platforms.', linkText: '12-platform guardrails →', linkHref: 'docs/#publish' },
-          { key: 'review', label: 'Review', h3: 'Day-1 / Day-3 / Day-7 same-age cohort comparisons', p: 'Syncs real views and follower gains across all enabled platforms and locates your 3× breakout duration sweet spot.', linkText: 'Analytics methodology →', linkHref: 'docs/#review' },
+          { key: 'hub', label: 'Overview', h3: 'Track your 1 active episode & 30-day reach target at a glance', p: 'Pairs a single-focus active card with Weekly Output KPIs and 30-day reach reverse-math, backed by real 12-platform growth trends and live activity indicators.', linkText: 'Explore Command Hub →', linkHref: 'docs/#hub' },
+          { key: 'topic', label: 'Topics', h3: 'Pinned Money/Growth Highlights + Daily Incremental Benchmark Auto-Teardown', p: 'Read-only Obsidian AI briefs surface real money & follower/view growth highlights; paste any creator or video URL to decode exact publish dates and auto-transcribe/teardown new videos daily.', linkText: 'Obsidian & Smart Benchmarks →', linkHref: 'docs/#topic' },
+          { key: 'cut', label: 'Cut', h3: 'One-click rough cut, Spec Table motion & Editroom MCP bridge', p: 'Offline mlx-whisper transcription flags retakes and pauses before -16 LUFS & ASS rendering, or hands off multi-track timelines to Editroom MCP alongside 2,656 curated visual assets.', linkText: 'Dual-mode cutting & Editroom →', linkHref: 'docs/#cut' },
+          { key: 'publish', label: 'Publish', h3: '6 motive titles, 3-ratio covers & 12 opt-in platforms with strict guardrails', p: 'Generates 6 motive titles and 3-ratio covers, routes official CLI capabilities alongside isolated Chrome (:9333) concurrent autofill with JPEG proof, and always pauses before final publish.', linkText: '12-platform guardrails →', linkHref: 'docs/#publish' },
+          { key: 'ops', label: 'Operations', h3: 'Per-video conversion funnel, comment demand radar & Douyin AI Avatar', p: 'Rank videos by real lead conversion (Keep vs. Revisit), cluster high-intent comments, and configure Douyin official hosted AI Avatar scenes & personas in one console.', linkText: 'Operations & AI Avatar docs →', linkHref: 'docs/#ops' },
+          { key: 'review', label: 'Review', h3: 'Day-1 / Day-3 / Day-7 same-age cohorts & deep retention diagnostics', p: 'Syncs real views and follower gains across all enabled platforms with episode merge/split, retention diagnostics, 3× breakout duration scatter, and executive weekly briefs.', linkText: 'Analytics methodology →', linkHref: 'docs/#review' },
         ],
       },
       selling: {
@@ -291,23 +293,23 @@ open "dist/Park Studio.app"`,
         guardSub: '352+ curated image styles, motion templates, and teardown libraries pre-collected by Park — impossible to hunt down alone, ready to use in one click.',
       },
       ai: {
-        eyebrow: 'Pluggable AI & Skills',
-        h2: 'Bring any AI on your machine — swap any step freely',
-        lead: 'Zero model lock-in. Connect global or Chinese AIs (WorkBuddy, Doubao, Qwen, Gemini, Claude, Codex) and swap writing or video skills anytime.',
-        leftEyebrow: 'Modular Pluggable Pipeline',
-        leftH3: 'Writing, video, and AI engine — every step is swappable',
+        eyebrow: 'Agent-First · 15-Tool MCP + Pluggable Skills',
+        h2: 'Built-in 15-tool MCP + SSE Live Canvas — swap any AI or Skill freely',
+        lead: 'Zero-dependency standard MCP server connects Antigravity, Claude Code, Codex, or Cursor directly to your local studio while your browser canvas updates live via SSE.',
+        leftEyebrow: 'Standard MCP + Modular Pipeline',
+        leftH3: 'One-command MCP install — keep human soul, delegate 80% post-production',
         leftList: [
-          'Works with Gemini CLI, Claude Code, Codex, Antigravity, WorkBuddy, Doubao, Qwen Agent & any OpenAI API',
-          'Swap writing skills freely: park-writing, DB skill, or your own personal writing-style skill',
-          'Swap video skills freely: video-shotcraft, park-video-v2, OpusClip, or any custom cutting workflow',
+          '1-command park-studio mcp install for Antigravity, Claude Code, Codex & Cursor — plus Gemini CLI, WorkBuddy, Doubao & Qwen',
+          'Hard human-agent boundaries: you write & approve; Agents handle rough cut, 6 motive titles, 3-ratio covers & safe autofill',
+          'Swappable writing & video skills including Editroom MCP multi-track handoff, video-shotcraft, or your custom workflows',
         ],
-        leftLink: 'Configure Agents & Skills →',
+        leftLink: 'Configure MCP & Skills →',
         leftFoot: 'Zero cloud relay · Read-only Obsidian · Notes & keys stay in ~/.park-studio/',
-        rightEyebrow: 'Unified Project Spec + Local REST API',
+        rightEyebrow: 'Unified Project Spec + MCP & REST API',
         rightH3: 'Any skill output flows straight into 12-platform autofill',
-        rightP: 'No matter which writing or video skill produces your final video, covers, and copy, dropping them into final/上传/ connects straight to safe autofill.',
-        rightBubble: 'Draft with my own writing skill, cut with video-shotcraft, and pre-fill my enabled platforms',
-        rightLink: 'Project spec & REST API →',
+        rightP: 'No matter whether you drive production via MCP chat or custom skills, writing into final/上传/ live-updates the canvas via SSE and triggers safe 12-platform autofill.',
+        rightBubble: 'Ingest my raw footage, generate 6 motive titles & 3-ratio covers, and pre-fill my enabled platforms',
+        rightLink: 'Project spec, MCP & REST API →',
       },
       deploy: {
         eyebrow: 'Open-Source Self-Host',
@@ -467,25 +469,31 @@ open "dist/Park Studio.app"`,
         img: `${vDir}/hub.png`,
         route: 'Park Studio · #dashboard',
         demoHref: `${dBase}#dashboard`,
-        pills: isEn ? ['In-Progress Strip', '12-Platform Totals', 'Plain-English Insights'] : ['顶部正在做推进条', '12 平台总粉与堆叠图', 'AI 一句话人话结论'],
+        pills: isEn ? ['Single Active Focus', '30d Reach & Weekly KPI', '12-Platform Real Trends'] : ['唯一在制焦点卡', '30 天触达目标倒推', '12 平台实测粉丝与触达'],
       },
       topic: {
         img: `${vDir}/topic.png`,
         route: 'Park Studio · #source',
         demoHref: `${dBase}#source`,
-        pills: isEn ? ['AI / Money / Dev Briefs', '3× Breakout Radar', 'Curated Materials'] : ['AI / 搞钱 / 开发日报一屏看', '对标爆款库', '内置精选素材库'],
+        pills: isEn ? ['Money & Growth Highlights', 'Exact Publish Dates', 'Daily Auto-Teardown'] : ['💰 搞钱与增长亮点置顶', '抖音真实发布日还原', '每日增量自动转写拆解'],
       },
       cut: {
         img: `${vDir}/cut.png`,
         route: 'Park Studio · #cut',
         demoHref: `${dBase}#cut`,
-        pills: isEn ? ['One-Click Rough Cut', 'Spec Table Motion', 'Independent Cut Agent'] : ['口播逐字稿标 Hook', '动效镜头表 Spec Table', '独立剪辑 Agent 渲染'],
+        pills: isEn ? ['One-Click Rough Cut', 'Editroom MCP Bridge', '2,656 Visual Assets'] : ['离线 mlx-whisper 粗剪', 'Editroom 多轨桥接', '2,656 款精选视觉素材'],
       },
       publish: {
         img: `${vDir}/publish.png`,
         route: 'Park Studio · #pub-confirm',
         demoHref: `${dBase}#pub-confirm`,
-        pills: isEn ? ['12 Opt-In Platforms', 'CN 4 Guardrails', 'Isolated Chrome :9333'] : ['12 平台按需填表', '国内 4 家只填不点发', '自动存档提交前截图'],
+        pills: isEn ? ['6 Titles + 3-Ratio Covers', '12 Opt-In Platforms', 'Strict Human Guardrails'] : ['6 动机标题 + 3 比例封面', '12 平台按需并发填表', '国内 4 家只填不点发'],
+      },
+      ops: {
+        img: `${vDir}/ops.png`,
+        route: 'Park Studio · #ops',
+        demoHref: `${dBase}#ops`,
+        pills: isEn ? ['Conversion Funnel', 'Comment Demand Clusters', 'Douyin AI Avatar Console'] : ['单条转化效率漏斗', '评论区需求聚类雷达', '抖音官方 AI 分身控制台'],
       },
       review: {
         img: `${vDir}/review.png`,
@@ -502,7 +510,7 @@ open "dist/Park Studio.app"`,
         <div class="vw-pills"><span class="vw-pill accent">${isEn ? 'Live App View' : '真实工作台界面'}</span></div>
       </div>
       <div class="vw-stage">
-        <img src="${rel(m.img)}?v=20261125d" alt="${m.route}">
+        <img src="${rel(m.img)}?v=20261206" alt="${m.route}">
         <div class="vw-fade">
           <div class="vw-highlights">
             ${m.pills.map(p => `<span class="vw-hi">${p}</span>`).join('')}
@@ -873,11 +881,12 @@ open "dist/Park Studio.app"`,
                     <div class="ms-item"><span>${isEn ? 'Topics' : '选题'}</span><span class="ms-cnt">1/day</span></div>
                     <div class="ms-item"><span>${isEn ? 'Cut' : '剪辑'}</span><span class="ms-cnt">EP42</span></div>
                     <div class="ms-item"><span>${isEn ? 'Publish' : '发布'}</span><span class="ms-cnt" style="color:var(--amber)">2</span></div>
+                    <div class="ms-item"><span>${isEn ? 'Ops & AI' : '运营'}</span><span class="ms-cnt" style="color:var(--green)">AI</span></div>
                     <div class="ms-item"><span>${isEn ? 'Review' : '复盘'}</span><span class="ms-cnt">+66%</span></div>
                     <div class="ms-sec">${isEn ? 'Local Engine' : '本机引擎'}</div>
+                    <div class="ms-up"><span>MCP · 15 Tools</span><span style="color:var(--green)">SSE</span></div>
                     <div class="ms-up"><span>Chrome :9333</span><span style="color:var(--green)">Live</span></div>
                     <div class="ms-up"><span>Obsidian</span><span style="color:var(--green)">RO</span></div>
-                    <div class="ms-up"><span>Local CLI</span><span>Ready</span></div>
                   </aside>
                   <div class="mac-main">
                     <div class="mm-head">

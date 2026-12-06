@@ -1189,7 +1189,7 @@
   PS.liveConnected = false;
   let liveES = null;
   PS.connectLiveEvents = function () {
-    if (liveES || typeof EventSource === 'undefined') return;
+    if (liveES || typeof EventSource === 'undefined' || location.search.includes('nosse=1')) return;
     try {
       liveES = new EventSource('/api/events');
       liveES.addEventListener('hello', () => { PS.liveConnected = true; });
