@@ -1877,7 +1877,7 @@
           </div>
         </div>
 
-        ${!av ? `<section class="card"><div class="sub">正在从抖音官方 CLI 读取 AI 分身实时状态…</div></section>` : `
+        ${!av ? `<section class="card">${PS.skeleton ? PS.skeleton('正在从抖音官方 CLI 同步 AI 分身实时状态（约 10–25 秒）…', 4) : '<div class="sub">正在从抖音官方 CLI 读取 AI 分身实时状态…</div>'}</section>` : `
           <section class="kpi-row" style="grid-template-columns:repeat(4,minmax(0,1fr))">
             <div class="kpi-card">
               <div class="kpi-lab">当前授权账号</div>

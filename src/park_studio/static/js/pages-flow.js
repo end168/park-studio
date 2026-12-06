@@ -31,7 +31,7 @@
       : '';
     let origHtml = '';
     if (loading) {
-      origHtml = '<div class="src-notice">正在读取本地原文…</div>';
+      origHtml = PS.skeleton ? PS.skeleton('正在读取本地原文…', 4) : '<div class="src-notice">正在读取本地原文…</div>';
     } else if (it.original) {
       origHtml = `<div class="src-full-h">原文</div><div class="src-md">${PS.md(it.original)}</div>`;
     } else {
@@ -634,7 +634,7 @@
         ${det.mainline ? `<div class="callout-warm" style="margin-top:14px"><b>主线：</b>${PS.esc(det.mainline)}</div>` : ''}
         ${det.whyHit ? `<div class="card stack tight" style="margin-top:12px;background:var(--sunk);border:0"><b style="font-size:13px">为什么爆</b><div class="md-body">${PS.md(det.whyHit)}</div></div>` : ''}
         ${renderStructured(det)}
-        <div class="md-body" style="margin-top:14px">${loading ? '<p class="sub">正在加载完整拆解与逐字稿…</p>' : PS.md(det.body || det.excerpt || '暂无正文')}</div>`;
+        <div class="md-body" style="margin-top:14px">${loading ? (PS.skeleton ? PS.skeleton('正在加载完整拆解与逐字稿…', 5) : '<p class="sub">正在加载完整拆解与逐字稿…</p>') : PS.md(det.body || det.excerpt || '暂无正文')}</div>`;
     };
 
     const listHtml = `

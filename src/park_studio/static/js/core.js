@@ -534,6 +534,7 @@
 
             <div class="top-right">
               <button type="button" class="lg-btn lg-island circ" id="cmdkBtn" title="搜索页面和选题 (⌘K)" aria-label="搜索">${PS.icon('search')}</button>
+              <button type="button" class="lg-btn lg-island circ" id="soundQuickBtn" title="点击微音效开关" aria-label="点击微音效开关"></button>
               <button type="button" class="lg-btn lg-island" id="langQuickBtn" title="切换界面语言 (中 / EN)" aria-label="切换界面语言 (中 / EN)" style="font-size:12px;font-weight:700;padding:0 11px;min-width:38px;justify-content:center">${PS.lang === 'en' ? '中文' : 'EN'}</button>
               <button type="button" class="lg-btn lg-island circ" id="themeQuickBtn" title="切换深浅色外观" aria-label="切换深浅色"><svg class="i" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M4.93 4.93l1.41 1.41m11.32 11.32 1.41 1.41M2 12h2m16 0h2M4.93 19.07l1.41-1.41m11.32-11.32 1.41-1.41"/></svg></button>
               <a class="lg-btn lg-island" id="sysNavBtn" href="#settings" title="系统 · 守护进程 / 12 平台体检 / 集成">
@@ -566,6 +567,8 @@
       };
     });
     document.getElementById('cmdkBtn').onclick = () => PS.cmdk();
+    document.getElementById('soundQuickBtn').onclick = () => PS.fx?.toggle();
+    PS.fx?.syncToggleBtn();
     document.getElementById('langQuickBtn').onclick = () => PS.toggleLang?.();
     document.getElementById('themeQuickBtn').onclick = () => PS.toggleTheme();
     document.getElementById('moreMenuBtn').onclick = e => {
