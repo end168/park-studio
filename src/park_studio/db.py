@@ -281,7 +281,10 @@ CREATE TABLE IF NOT EXISTS benchmark_accounts (
     name TEXT NOT NULL,
     platform TEXT NOT NULL DEFAULT 'douyin',
     url TEXT NOT NULL,
+    kind TEXT NOT NULL DEFAULT 'benchmark',
+    followers INTEGER NOT NULL DEFAULT 0,
     last_fetched_at TEXT NOT NULL DEFAULT '未抓取',
+    last_synced_iso TEXT NOT NULL DEFAULT '',
     works_count INTEGER NOT NULL DEFAULT 0,
     created_at TEXT NOT NULL
 );
@@ -350,8 +353,20 @@ CREATE TABLE IF NOT EXISTS episode_merges (
 """
 
 
+def _migrate_schema(conn: sqlite3.Connection) -> None:
+    cols = {r[1] for r in conn.execute("PRAGMA table_info(benchmark_accounts)").fetchall()}
+    if cols:
+        if "kind" not in cols:
+            conn.execute("ALTER TABLE benchmark_accounts ADD COLUMN kind TEXT NOT NULL DEFAULT 'benchmark'")
+        if "followers" not in cols:
+            conn.execute("ALTER TABLE benchmark_accounts ADD COLUMN followers INTEGER NOT NULL DEFAULT 0")
+        if "last_synced_iso" not in cols:
+            conn.execute("ALTER TABLE benchmark_accounts ADD COLUMN last_synced_iso TEXT NOT NULL DEFAULT ''")
+
+
 def init_db(conn: sqlite3.Connection) -> None:
     conn.executescript(SCHEMA)
+    _migrate_schema(conn)
     _seed_if_empty(conn)
     conn.commit()
 

@@ -7,6 +7,7 @@
 """
 from __future__ import annotations
 
+import asyncio
 import json
 import re
 import sqlite3
@@ -14,6 +15,9 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from statistics import median
 from typing import Any
+from urllib.parse import parse_qs, quote, unquote, urlparse
+
+import httpx
 
 from . import ai, cdp, config, db, vault
 
@@ -93,7 +97,7 @@ def list_benchmarks(
     *,
     cfg: dict[str, Any] | None = None,
     author: str = "",
-    sort: str = "multiple",
+    sort: str = "latest",
     limit: int = 120,
 ) -> dict[str, Any]:
     cfg = cfg or config.load_config()
@@ -141,19 +145,26 @@ def list_benchmarks(
         author_counts[a] = author_counts.get(a, 0) + 1
     authors = [{"name": a, "count": c} for a, c in sorted(author_counts.items(), key=lambda kv: (-kv[1], kv[0]))]
 
-    # 追踪的对标账号表
+    # 追踪的对标账号表（含对标 benchmark 与老师 teacher 分类）
     tracked = [
         dict(r)
-        for r in conn.execute("SELECT id, name, platform, url, last_fetched_at, works_count FROM benchmark_accounts ORDER BY id DESC").fetchall()
+        for r in conn.execute(
+            """SELECT id, name, platform, url, kind, followers, last_fetched_at, last_synced_iso, works_count
+               FROM benchmark_accounts
+               ORDER BY CASE kind WHEN 'teacher' THEN 1 ELSE 0 END, id DESC"""
+        ).fetchall()
     ]
+    kind_by_author = {str(t["name"]): str(t.get("kind") or "benchmark") for t in tracked}
+    for it in items:
+        it["accountKind"] = kind_by_author.get(str(it.get("author") or ""), "benchmark")
 
     filtered = [it for it in items if not author or it["author"] == author]
     if sort == "likes":
         filtered.sort(key=lambda x: (x["likes"], x["multiple"], x["published"]), reverse=True)
-    elif sort == "latest":
-        filtered.sort(key=lambda x: (x["published"], x["multiple"], x["likes"]), reverse=True)
-    else:
+    elif sort == "multiple":
         filtered.sort(key=lambda x: (x["multiple"], x["likes"], x["published"]), reverse=True)
+    else:
+        filtered.sort(key=lambda x: (x["published"], x["multiple"], x["likes"]), reverse=True)
 
     hit_3x = sum(1 for it in items if (it.get("multiple") or 0) >= 3.0)
     # 列表返回精简字段（不含 2 万字全文，点开单条再读详情）
@@ -214,15 +225,275 @@ def get_benchmark_detail(conn: sqlite3.Connection, item_id: str, *, cfg: dict[st
     return None
 
 
-def add_benchmark_account(conn: sqlite3.Connection, name: str, platform: str, url: str) -> dict[str, Any]:
+_SHORT_HOSTS = {"v.douyin.com", "xhslink.com", "b23.tv", "youtu.be", "t.co", "vt.tiktok.com"}
+_URL_IN_TEXT_RE = re.compile(r"https?://[^\s<>\"'，。！？；、）】》]+")
+_TIKHUB_BASE = "https://api.tikhub.io"
+
+
+def _extract_first_url(text: str) -> str:
+    m = _URL_IN_TEXT_RE.search(text or "")
+    return m.group(0).rstrip(".,;:!?)}]>") if m else ""
+
+
+def _expand_short_url(url: str) -> str:
+    try:
+        with httpx.Client(follow_redirects=True, timeout=10.0, headers={"User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 Chrome/126.0 Safari/537.36"}) as cli:
+            r = cli.get(url)
+            return str(r.url) or url
+    except Exception:
+        return url
+
+
+def _tikhub_get(api_key: str, path: str, params: dict[str, Any]) -> dict[str, Any]:
+    with httpx.Client(timeout=18.0, headers={"Authorization": f"Bearer {api_key.strip()}"}) as cli:
+        r = cli.get(f"{_TIKHUB_BASE}{path}", params=params)
+        r.raise_for_status()
+        j = r.json()
+        return j.get("data") if isinstance(j.get("data"), dict) else (j if isinstance(j, dict) else {})
+
+
+async def _resolve_author_via_cdp(url: str, platform: str, cfg: dict[str, Any]) -> tuple[str, str, int]:
+    """免费本地兜底：用专用 Chrome 打开单条视频或主页链接，自动提取作者主页链接与昵称。"""
+    st = cdp.chrome_status(cfg)
+    if not st["online"]:
+        st = cdp.ensure_chrome(cfg, foreground=False)
+    found: dict[str, Any] = {"url": "", "name": "", "followers": 0}
+    async with cdp.CDPClient(st["ws_url"], cmd_timeout=18.0) as client:
+        async def fn(sid: str, _tid: str) -> None:
+            await asyncio.sleep(3.5)
+            js = """(() => {
+              const out = { url: '', name: '', title: document.title || '' };
+              const sels = ['a[href*="/user/MS4w"]', 'a[href*="/user/profile/"]', 'a[href*="space.bilibili.com/"]', 'a[href*="/@"]'];
+              for (const s of sels) {
+                for (const a of document.querySelectorAll(s)) {
+                  const href = a.href || '';
+                  if (!href || href.includes('/user/self')) continue;
+                  out.url = href.split('?')[0];
+                  const txt = (a.innerText || a.getAttribute('title') || '').replace(/\\s+/g, ' ').trim();
+                  if (txt && txt.length <= 40 && !/^(关注|私信|主页|作品)$/.test(txt)) out.name = txt;
+                  if (out.url && out.name) return out;
+                }
+              }
+              if (!out.name && out.title) {
+                out.name = out.title.replace(/[-_｜|].*$/, '').trim().slice(0, 32);
+              }
+              return out;
+            })()"""
+            res = await client.evaluate(sid, js)
+            if isinstance(res, dict):
+                found["url"] = str(res.get("url") or "").strip()
+                found["name"] = str(res.get("name") or "").strip()
+
+        await client.with_tab(url, fn, wait_s=0.0)
+    return found["url"], found["name"], int(found["followers"] or 0)
+
+
+async def resolve_benchmark_input(raw_input: str, *, cfg: dict[str, Any] | None = None) -> dict[str, Any]:
+    """Topic Studio 同款智能填对标解析器：支持主页链接、手机整段分享文案、短链，以及单条视频/笔记/推文链接自动反查作者 Profile。"""
+    cfg = cfg or config.load_config()
+    tikhub_key = str(cfg.get("tikhubOptionalKey") or "").strip()
+    text = (raw_input or "").strip()
+    if not text:
+        raise ValueError("请粘贴博主主页链接、手机分享文案或任意一条作品链接")
+
+    # 1. 裸 @handle → X
+    if re.fullmatch(r"@[A-Za-z0-9_]{1,15}", text):
+        handle = text[1:]
+        return {
+            "ok": True,
+            "platform": "x",
+            "name": handle,
+            "url": f"https://x.com/{handle}",
+            "externalId": handle,
+            "followers": 0,
+            "fromVideo": False,
+            "via": "direct",
+        }
+
+    raw_url = _extract_first_url(text) or (text if text.startswith(("http://", "https://")) else "")
+    if not raw_url:
+        raise ValueError("未识别到有效链接，请粘贴抖音/小红书/B站/YouTube/X 的主页链接或单条作品链接")
+
+    parsed = urlparse(raw_url)
+    host = (parsed.hostname or "").lower()
+    if host in _SHORT_HOSTS:
+        raw_url = _expand_short_url(raw_url)
+        parsed = urlparse(raw_url)
+        host = (parsed.hostname or "").lower()
+    path = unquote(parsed.path or "")
+
+    # 2. 抖音（主页 or 单条视频反查作者）
+    if host in {"douyin.com", "www.douyin.com", "iesdouyin.com", "www.iesdouyin.com"}:
+        m_user = re.search(r"/(?:share/)?user/([A-Za-z0-9_.-]+)", path)
+        if m_user and m_user.group(1) != "self":
+            sec_uid = m_user.group(1)
+            prof_url = f"https://www.douyin.com/user/{sec_uid}"
+            nick, fans, via = "", 0, "direct"
+            if tikhub_key:
+                try:
+                    d = _tikhub_get(tikhub_key, "/api/v1/douyin/app/v3/handler_user_profile", {"sec_user_id": sec_uid})
+                    u = d.get("user") if isinstance(d.get("user"), dict) else d
+                    nick = str(u.get("nickname") or "").strip()
+                    fans = int(u.get("follower_count") or 0)
+                    via = "tikhub"
+                except Exception:
+                    pass
+            return {"ok": True, "platform": "douyin", "name": nick, "url": prof_url, "externalId": sec_uid, "followers": fans, "fromVideo": False, "via": via}
+
+        m_vid = re.search(r"/(?:share/)?(?:video|note|slides)/([0-9]{8,25})", path)
+        aweme_id = m_vid.group(1) if m_vid else parse_qs(parsed.query).get("modal_id", [""])[0]
+        if re.fullmatch(r"[0-9]{8,25}", aweme_id or ""):
+            if tikhub_key:
+                try:
+                    d = _tikhub_get(tikhub_key, "/api/v1/douyin/app/v3/fetch_one_video", {"aweme_id": aweme_id})
+                    au = (d.get("aweme_detail") or d).get("author") or {}
+                    sec_uid = str(au.get("sec_uid") or "").strip()
+                    if sec_uid:
+                        return {
+                            "ok": True,
+                            "platform": "douyin",
+                            "name": str(au.get("nickname") or "").strip(),
+                            "url": f"https://www.douyin.com/user/{sec_uid}",
+                            "externalId": sec_uid,
+                            "followers": int(au.get("follower_count") or 0),
+                            "fromVideo": True,
+                            "via": "tikhub",
+                        }
+                except Exception:
+                    pass
+            # 免费本地 Chrome CDP 反查作者主页
+            prof_url, nick, fans = await _resolve_author_via_cdp(f"https://www.douyin.com/video/{aweme_id}", "douyin", cfg)
+            m_u2 = re.search(r"/user/([A-Za-z0-9_.-]+)", prof_url)
+            if m_u2:
+                sec_uid = m_u2.group(1)
+                return {
+                    "ok": True,
+                    "platform": "douyin",
+                    "name": nick,
+                    "url": f"https://www.douyin.com/user/{sec_uid}",
+                    "externalId": sec_uid,
+                    "followers": fans,
+                    "fromVideo": True,
+                    "via": "cdp",
+                }
+            raise ValueError("已识别到抖音视频链接，但未能从页面读取作者主页（请确认专用 Chrome 已登录抖音，或在设置填写可选 TikHub Key）")
+
+    # 3. B 站（空间主页 or 单条 BV 视频免费公开 API 反查 UP 主）
+    if "bilibili.com" in host:
+        m_space = re.search(r"space\.bilibili\.com/(\d+)", raw_url)
+        if m_space:
+            mid = m_space.group(1)
+            return {"ok": True, "platform": "bilibili", "name": "", "url": f"https://space.bilibili.com/{mid}", "externalId": mid, "followers": 0, "fromVideo": False, "via": "direct"}
+        m_bv = re.search(r"/video/(BV[0-9A-Za-z]+)", path)
+        if m_bv:
+            bvid = m_bv.group(1)
+            try:
+                with httpx.Client(timeout=10.0, headers={"User-Agent": "Mozilla/5.0"}) as cli:
+                    j = cli.get("https://api.bilibili.com/x/web-interface/view", params={"bvid": bvid}).json()
+                owner = (j.get("data") or {}).get("owner") or {}
+                mid = str(owner.get("mid") or "").strip()
+                nick = str(owner.get("name") or "").strip()
+                if mid:
+                    return {"ok": True, "platform": "bilibili", "name": nick, "url": f"https://space.bilibili.com/{mid}", "externalId": mid, "followers": 0, "fromVideo": True, "via": "bilibili_api"}
+            except Exception:
+                pass
+
+    # 4. YouTube（频道主页 or 单条视频免费 oEmbed 反查频道）
+    if host in {"youtube.com", "www.youtube.com", "m.youtube.com", "youtu.be"}:
+        m_ch = re.search(r"/(channel/UC[A-Za-z0-9_-]{22}|@[^/?#]+)", path)
+        if m_ch:
+            seg = m_ch.group(1)
+            nick = seg[1:] if seg.startswith("@") else ""
+            return {"ok": True, "platform": "youtube", "name": nick, "url": f"https://www.youtube.com/{seg}", "externalId": seg, "followers": 0, "fromVideo": False, "via": "direct"}
+        if "/watch" in path or "/shorts/" in path or host == "youtu.be":
+            try:
+                with httpx.Client(timeout=10.0) as cli:
+                    j = cli.get("https://www.youtube.com/oembed", params={"url": raw_url, "format": "json"}).json()
+                au_url = str(j.get("author_url") or "").strip()
+                au_name = str(j.get("author_name") or "").strip()
+                if au_url:
+                    return {"ok": True, "platform": "youtube", "name": au_name, "url": au_url, "externalId": au_url.rstrip("/").split("/")[-1], "followers": 0, "fromVideo": True, "via": "oembed"}
+            except Exception:
+                pass
+
+    # 5. X / Twitter（主页 or 单条推文直接取 handle）
+    if host in {"x.com", "www.x.com", "twitter.com", "www.twitter.com", "mobile.x.com", "mobile.twitter.com"}:
+        m_x = re.match(r"^/([A-Za-z0-9_]{1,15})(?:/status/\d+)?", path)
+        if m_x and m_x.group(1).lower() not in {"home", "explore", "search", "settings", "i", "intent"}:
+            handle = m_x.group(1)
+            return {"ok": True, "platform": "x", "name": handle, "url": f"https://x.com/{handle}", "externalId": handle, "followers": 0, "fromVideo": "/status/" in path, "via": "direct"}
+
+    # 6. 小红书（主页 or 单条笔记反查作者）
+    if host in {"xiaohongshu.com", "www.xiaohongshu.com"}:
+        m_u = re.search(r"/user/profile/([0-9a-fA-F]{24})", path)
+        if m_u:
+            uid = m_u.group(1)
+            return {"ok": True, "platform": "xhs", "name": "", "url": f"https://www.xiaohongshu.com/user/profile/{uid}", "externalId": uid, "followers": 0, "fromVideo": False, "via": "direct"}
+        m_note = re.search(r"/(?:explore|discovery/item)/([0-9a-fA-F]{24})", path)
+        if m_note:
+            prof_url, nick, fans = await _resolve_author_via_cdp(raw_url, "xhs", cfg)
+            m_u2 = re.search(r"/user/profile/([0-9a-fA-F]{24})", prof_url)
+            if m_u2:
+                uid = m_u2.group(1)
+                return {"ok": True, "platform": "xhs", "name": nick, "url": f"https://www.xiaohongshu.com/user/profile/{uid}", "externalId": uid, "followers": fans, "fromVideo": True, "via": "cdp"}
+            raise ValueError("已识别小红书笔记链接，但未能从页面读取作者主页（请确认专用 Chrome 已登录小红书）")
+
+    raise ValueError("暂不支持该链接格式，请粘贴抖音、小红书、B 站、YouTube 或 X 的主页/作品链接")
+
+
+def add_benchmark_account(
+    conn: sqlite3.Connection,
+    name: str,
+    platform: str,
+    url: str,
+    *,
+    kind: str = "benchmark",
+    followers: int = 0,
+) -> dict[str, Any]:
     ts = db.now_iso()
+    clean_url = url.strip()
+    clean_plat = platform.strip() or "douyin"
+    clean_kind = "teacher" if str(kind or "").strip().lower() == "teacher" else "benchmark"
+    clean_name = name.strip() or clean_url.rstrip("/").split("/")[-1][:24] or "对标账号"
+    clean_fans = max(0, int(followers or 0))
+
+    existing = conn.execute("SELECT id, last_fetched_at, works_count FROM benchmark_accounts WHERE url=?", (clean_url,)).fetchone()
+    if existing:
+        conn.execute(
+            "UPDATE benchmark_accounts SET name=?, platform=?, kind=?, followers=CASE WHEN ?>0 THEN ? ELSE followers END WHERE id=?",
+            (clean_name, clean_plat, clean_kind, clean_fans, clean_fans, existing["id"]),
+        )
+        conn.commit()
+        return {
+            "id": existing["id"],
+            "name": clean_name,
+            "platform": clean_plat,
+            "url": clean_url,
+            "kind": clean_kind,
+            "followers": clean_fans,
+            "last_fetched_at": existing["last_fetched_at"],
+            "works_count": existing["works_count"],
+            "existed": True,
+        }
+
     cur = conn.execute(
-        "INSERT INTO benchmark_accounts(name, platform, url, last_fetched_at, works_count, created_at) VALUES (?,?,?,'未抓取',0,?)",
-        (name.strip(), platform.strip() or "douyin", url.strip(), ts),
+        """INSERT INTO benchmark_accounts(name, platform, url, kind, followers, last_fetched_at, last_synced_iso, works_count, created_at)
+           VALUES (?,?,?,?,?,'未抓取','',0,?)""",
+        (clean_name, clean_plat, clean_url, clean_kind, clean_fans, ts),
     )
     conn.commit()
-    db.log_event(conn, "对标", platform, "添加对标账号", name.strip())
-    return {"id": cur.lastrowid, "name": name.strip(), "platform": platform, "url": url.strip(), "last_fetched_at": "未抓取", "works_count": 0}
+    db.log_event(conn, "对标", clean_plat, "添加老师账号" if clean_kind == "teacher" else "添加对标账号", clean_name)
+    return {
+        "id": cur.lastrowid,
+        "name": clean_name,
+        "platform": clean_plat,
+        "url": clean_url,
+        "kind": clean_kind,
+        "followers": clean_fans,
+        "last_fetched_at": "未抓取",
+        "works_count": 0,
+        "existed": False,
+    }
 
 
 def delete_benchmark_account(conn: sqlite3.Connection, acc_id: int) -> None:
@@ -230,16 +501,76 @@ def delete_benchmark_account(conn: sqlite3.Connection, acc_id: int) -> None:
     conn.commit()
 
 
-async def fetch_account_works_cdp(conn: sqlite3.Connection, acc_id: int, *, cfg: dict[str, Any] | None = None) -> dict[str, Any]:
-    """用专用 Chrome 打开对标账号主页（抖音/B站/YouTube），抓取最近作品并自动计算「几倍平时」。"""
+def import_local_content_studio_accounts(
+    conn: sqlite3.Connection,
+    db_path: str | Path = "~/.config/content-studio/data/studio.sqlite3",
+) -> dict[str, Any]:
+    """只读导入本机 Content Studio 的对标与老师账号（跳过 is_self=1；绝不修改原库，也绝不把私密名单写进代码库）。"""
+    src = Path(db_path).expanduser()
+    if not src.is_file():
+        return {"ok": False, "imported": 0, "skipped": 0, "error": f"未找到本机 Content Studio 数据库：{src}"}
+    plat_map = {"抖音": "douyin", "douyin": "douyin", "小红书": "xhs", "xhs": "xhs", "X": "x", "x": "x", "B站": "bilibili", "bilibili": "bilibili", "YouTube": "youtube", "youtube": "youtube"}
+    ro = sqlite3.connect(f"file:{src}?mode=ro", uri=True)
+    ro.row_factory = sqlite3.Row
+    try:
+        rows = ro.execute("SELECT * FROM accounts WHERE is_self=0 ORDER BY id").fetchall()
+    finally:
+        ro.close()
+    imported, updated = 0, 0
+    accounts_out: list[dict[str, Any]] = []
+    for r in rows:
+        plat = plat_map.get(str(r["platform"] or "").strip(), "")
+        url = str(r["profile_url"] or "").strip()
+        if not plat or not url:
+            continue
+        nick = str(r["nickname"] or "").strip()
+        kind = str(r["kind"] or "benchmark").strip() if "kind" in r.keys() else "benchmark"
+        fans = int(r["follower_count"] or 0) if "follower_count" in r.keys() else 0
+        res = add_benchmark_account(conn, nick, plat, url, kind=kind, followers=fans)
+        if res.get("existed"):
+            updated += 1
+        else:
+            imported += 1
+        accounts_out.append(res)
+    return {"ok": True, "imported": imported, "updated": updated, "total": len(accounts_out), "accounts": accounts_out}
+
+
+def _fetch_douyin_works_tikhub(url: str, api_key: str) -> list[dict[str, Any]]:
+    m = re.search(r"/user/([A-Za-z0-9_.-]+)", url)
+    if not m:
+        return []
+    d = _tikhub_get(api_key, "/api/v1/douyin/app/v3/fetch_user_post_videos", {"sec_user_id": m.group(1), "max_cursor": 0, "count": 20})
+    raw_list = d.get("aweme_list") if isinstance(d.get("aweme_list"), list) else []
+    out: list[dict[str, Any]] = []
+    for it in raw_list:
+        if not isinstance(it, dict):
+            continue
+        aid = str(it.get("aweme_id") or "").strip()
+        if not aid:
+            continue
+        stats = it.get("statistics") or {}
+        ct = int(it.get("create_time") or 0)
+        out.append({
+            "title": str(it.get("desc") or "").strip()[:120] or f"作品 {aid}",
+            "url": f"https://www.douyin.com/video/{aid}",
+            "likes": int(stats.get("digg_count") or 0),
+            "published": datetime.fromtimestamp(ct, tz=CN).strftime("%Y-%m-%d") if ct else datetime.now(CN).strftime("%Y-%m-%d"),
+        })
+    return out
+
+
+async def fetch_account_works_cdp(
+    conn: sqlite3.Connection,
+    acc_id: int,
+    *,
+    cfg: dict[str, Any] | None = None,
+    allow_launch_chrome: bool = True,
+) -> dict[str, Any]:
+    """双通道抓取对标账号最新作品并计算「几倍平时」：配置了 TikHub Key 优先走 API，否则自动走免费本机 Chrome CDP。"""
     row = conn.execute("SELECT * FROM benchmark_accounts WHERE id=?", (acc_id,)).fetchone()
     if not row:
         raise ValueError("对标账号不存在")
     cfg = cfg or config.load_config()
-    st = cdp.chrome_status(cfg)
-    if not st["online"]:
-        st = cdp.ensure_chrome(cfg, foreground=False)
-
     url = str(row["url"] or "").strip()
     plat = str(row["platform"] or "douyin")
     name = str(row["name"] or "对标账号")
@@ -247,57 +578,72 @@ async def fetch_account_works_cdp(conn: sqlite3.Connection, acc_id: int, *, cfg:
         raise ValueError("请填完整主页链接（https:// 开头）")
 
     scraped: list[dict[str, Any]] = []
-    async with cdp.CDPClient(st["ws_url"], cmd_timeout=18.0) as client:
-        async def fn(sid: str, _tid: str) -> None:
-            await asyncio.sleep(4.5)
-            if plat == "bilibili":
-                # B 站 UP 主空间：支持直接从 space.bilibili.com/<mid> 提取
-                m_mid = re.search(r"space\.bilibili\.com/(\d+)", url)
-                if m_mid:
-                    data = await client.evaluate(
-                        sid,
-                        f"fetch('https://api.bilibili.com/x/space/wbi/arc/search?mid={m_mid.group(1)}&ps=20&pn=1',{{credentials:'include'}}).then(r=>r.json()).catch(()=>null)",
-                    )
-                    for v in (((data or {}).get("data") or {}).get("list") or {}).get("vlist") or []:
-                        scraped.append({
-                            "title": str(v.get("title") or "").strip(),
-                            "url": f"https://www.bilibili.com/video/{v.get('bvid')}",
-                            "likes": int(v.get("play") or 0),
-                            "published": datetime.fromtimestamp(int(v.get("created") or 0), tz=CN).strftime("%Y-%m-%d") if v.get("created") else "",
-                        })
-            if not scraped:
-                # 通用 DOM 抓取（适配抖音主页 / YouTube 频道页 / 小红书主页）
-                dom_items = await client.evaluate(
-                    sid,
-                    """(() => {
-                      const out = [];
-                      const seen = new Set();
-                      for (const a of document.querySelectorAll('a[href*="/video/"], a[href*="/watch?v="], a[href*="/explore/"]')) {
-                        const href = a.href || '';
-                        if (!href || seen.has(href)) continue;
-                        const text = (a.innerText || a.getAttribute('title') || '').replace(/\\s+/g, ' ').trim();
-                        if (text.length < 4) continue;
-                        seen.add(href);
-                        out.push({ title: text.slice(0, 90), url: href });
-                        if (out.length >= 16) break;
-                      }
-                      return out;
-                    })()""",
-                )
-                for it in dom_items or []:
-                    nums = re.findall(r"(\d+(?:\.\d+)?)\s*(万|w|k)?", it["title"], re.I)
-                    likes = 0
-                    if nums:
-                        val = float(nums[-1][0])
-                        u = nums[-1][1].lower()
-                        likes = int(val * (10000 if u in ("万", "w") else 1000 if u == "k" else 1))
-                    scraped.append({"title": it["title"], "url": it["url"], "likes": likes, "published": datetime.now(CN).strftime("%Y-%m-%d")})
+    via = "cdp"
+    tikhub_key = str(cfg.get("tikhubOptionalKey") or "").strip()
+    if tikhub_key and plat == "douyin":
+        try:
+            scraped = _fetch_douyin_works_tikhub(url, tikhub_key)
+            if scraped:
+                via = "tikhub"
+        except Exception:
+            scraped = []
 
-        await client.with_tab(url, fn, wait_s=0.0)
+    if not scraped:
+        st = cdp.chrome_status(cfg)
+        if not st["online"]:
+            if not allow_launch_chrome:
+                return {"ok": False, "skipped": True, "reason": "chrome_offline", "fetched": 0, "name": name, "viralHits": []}
+            st = cdp.ensure_chrome(cfg, foreground=False)
+        async with cdp.CDPClient(st["ws_url"], cmd_timeout=18.0) as client:
+            async def fn(sid: str, _tid: str) -> None:
+                await asyncio.sleep(4.5)
+                if plat == "bilibili":
+                    m_mid = re.search(r"space\.bilibili\.com/(\d+)", url)
+                    if m_mid:
+                        data = await client.evaluate(
+                            sid,
+                            f"fetch('https://api.bilibili.com/x/space/wbi/arc/search?mid={m_mid.group(1)}&ps=20&pn=1',{{credentials:'include'}}).then(r=>r.json()).catch(()=>null)",
+                        )
+                        for v in (((data or {}).get("data") or {}).get("list") or {}).get("vlist") or []:
+                            scraped.append({
+                                "title": str(v.get("title") or "").strip(),
+                                "url": f"https://www.bilibili.com/video/{v.get('bvid')}",
+                                "likes": int(v.get("play") or 0),
+                                "published": datetime.fromtimestamp(int(v.get("created") or 0), tz=CN).strftime("%Y-%m-%d") if v.get("created") else "",
+                            })
+                if not scraped:
+                    dom_items = await client.evaluate(
+                        sid,
+                        """(() => {
+                          const out = [];
+                          const seen = new Set();
+                          for (const a of document.querySelectorAll('a[href*="/video/"], a[href*="/watch?v="], a[href*="/explore/"]')) {
+                            const href = (a.href || '').split('?')[0];
+                            if (!href || seen.has(href)) continue;
+                            const text = (a.innerText || a.getAttribute('title') || '').replace(/\\s+/g, ' ').trim();
+                            if (text.length < 4) continue;
+                            seen.add(href);
+                            out.push({ title: text.slice(0, 90), url: href });
+                            if (out.length >= 16) break;
+                          }
+                          return out;
+                        })()""",
+                    )
+                    for it in dom_items or []:
+                        nums = re.findall(r"(\d+(?:\.\d+)?)\s*(万|w|k)?", it["title"], re.I)
+                        likes = 0
+                        if nums:
+                            val = float(nums[-1][0])
+                            u = nums[-1][1].lower()
+                            likes = int(val * (10000 if u in ("万", "w") else 1000 if u == "k" else 1))
+                        scraped.append({"title": it["title"], "url": it["url"], "likes": likes, "published": datetime.now(CN).strftime("%Y-%m-%d")})
+
+            await client.with_tab(url, fn, wait_s=0.0)
 
     ts = db.now_iso()
     med = median([x["likes"] for x in scraped if x["likes"] > 0]) if any(x["likes"] > 0 for x in scraped) else 0
     saved = 0
+    viral_hits: list[dict[str, Any]] = []
     for it in scraped:
         mult = round(it["likes"] / med, 1) if med > 0 and it["likes"] > 0 else 1.0
         exists = conn.execute("SELECT id FROM benchmark_items WHERE url=?", (it["url"],)).fetchone()
@@ -309,12 +655,67 @@ async def fetch_account_works_cdp(conn: sqlite3.Connection, acc_id: int, *, cfg:
                    VALUES (?,?,?,?,?,?,?,'','','',?)""",
                 (it["title"], name, plat, it["url"], it["published"], it["likes"], mult, ts),
             )
+            if mult >= 3.0:
+                viral_hits.append({"author": name, "platform": plat, "title": it["title"], "url": it["url"], "likes": it["likes"], "multiple": mult})
         saved += 1
     now_str = datetime.now(CN).strftime("%m-%d %H:%M")
-    conn.execute("UPDATE benchmark_accounts SET last_fetched_at=?, works_count=? WHERE id=?", (now_str, saved, acc_id))
+    conn.execute("UPDATE benchmark_accounts SET last_fetched_at=?, last_synced_iso=?, works_count=? WHERE id=?", (now_str, ts, saved, acc_id))
     conn.commit()
-    db.log_event(conn, "对标", plat, f"抓取 {name}", f"入库 {saved} 条")
-    return {"ok": True, "fetched": saved, "name": name}
+    db.log_event(conn, "对标", plat, f"抓取 {name} ({via})", f"入库 {saved} 条" + (f" · 发现 {len(viral_hits)} 条 3× 爆款" if viral_hits else ""))
+    return {"ok": True, "fetched": saved, "name": name, "via": via, "viralHits": viral_hits}
+
+
+async def sync_due_benchmark_accounts(
+    conn: sqlite3.Connection,
+    *,
+    cfg: dict[str, Any] | None = None,
+    min_interval_hours: float = 20.0,
+    force: bool = False,
+    allow_launch_chrome: bool = False,
+) -> dict[str, Any]:
+    """每日自动巡检已追踪的对标与老师账号（默认间隔 >= 20 小时；后台巡检不强拉离线 Chrome，手动触发则允许拉起）。"""
+    cfg = cfg or config.load_config()
+    rows = conn.execute("SELECT id, name, last_synced_iso FROM benchmark_accounts ORDER BY id ASC").fetchall()
+    if not rows:
+        return {"ok": True, "checked": 0, "synced": 0, "fetchedTotal": 0, "viralHits": [], "errors": []}
+
+    now_utc = datetime.now(timezone.utc)
+    due_ids: list[int] = []
+    for r in rows:
+        if force:
+            due_ids.append(int(r["id"]))
+            continue
+        raw_iso = str(r["last_synced_iso"] or "").strip()
+        if not raw_iso:
+            due_ids.append(int(r["id"]))
+            continue
+        try:
+            prev = datetime.fromisoformat(raw_iso.replace("Z", "+00:00"))
+            if (now_utc - prev).total_seconds() >= min_interval_hours * 3600:
+                due_ids.append(int(r["id"]))
+        except ValueError:
+            due_ids.append(int(r["id"]))
+
+    if not due_ids:
+        return {"ok": True, "checked": len(rows), "synced": 0, "fetchedTotal": 0, "viralHits": [], "errors": [], "skippedReason": "all_fresh"}
+
+    tikhub_key = str(cfg.get("tikhubOptionalKey") or "").strip()
+    if not tikhub_key and not allow_launch_chrome and not cdp.chrome_status(cfg).get("online"):
+        return {"ok": True, "checked": len(rows), "synced": 0, "fetchedTotal": 0, "viralHits": [], "errors": [], "skippedReason": "chrome_offline"}
+
+    synced, fetched_total = 0, 0
+    viral_hits: list[dict[str, Any]] = []
+    errors: list[str] = []
+    for aid in due_ids:
+        try:
+            res = await fetch_account_works_cdp(conn, aid, cfg=cfg, allow_launch_chrome=allow_launch_chrome)
+            if res.get("ok"):
+                synced += 1
+                fetched_total += int(res.get("fetched") or 0)
+                viral_hits.extend(res.get("viralHits") or [])
+        except Exception as exc:
+            errors.append(f"#{aid}: {str(exc)[:80]}")
+    return {"ok": True, "checked": len(rows), "synced": synced, "fetchedTotal": fetched_total, "viralHits": viral_hits, "errors": errors}
 
 
 TEARDOWN_LENSES = [

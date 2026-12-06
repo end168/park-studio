@@ -180,9 +180,16 @@ class StudioPosAppliedReq(BaseModel):
 
 
 class BenchmarkAccountReq(BaseModel):
-    name: str
-    platform: str = "douyin"
-    url: str
+    name: str = ""
+    platform: str = ""
+    url: str = ""
+    input: str = ""
+    kind: str = "benchmark"
+    followers: int = 0
+
+
+class BenchmarkResolveReq(BaseModel):
+    input: str
 
 
 class BenchmarkTeardownReq(BaseModel):
@@ -210,6 +217,7 @@ class OnboardingCompleteReq(BaseModel):
     aiModel: str | None = None
     cutAgentBackend: str | None = None
     cutAgentAllowExec: bool | None = None
+    benchmarks: list[dict[str, Any]] | None = None
 
 
 class LocalizePublishReq(BaseModel):
@@ -1411,9 +1419,9 @@ def create_app(db_file: Path | None = None, *, start_proactive: bool | None = No
             raise HTTPException(404, "找不到配图")
         return FileResponse(target)
 
-    # ---------- 对标爆款库（002_对标内容 + 追踪账号 CDP 抓取 + 本地 Agent 拆解） ----------
+    # ---------- 对标爆款库（002_对标内容 + 追踪账号每日双通道抓取 + 本地 Agent 拆解） ----------
     @app.get("/api/benchmarks")
-    def api_list_benchmarks(author: str = "", sort: str = "multiple", limit: int = 120) -> dict[str, Any]:
+    def api_list_benchmarks(author: str = "", sort: str = "latest", limit: int = 120) -> dict[str, Any]:
         cfg = config.load_config()
         return benchmarks.list_benchmarks(conn, cfg=cfg, author=author, sort=sort, limit=limit)
 
@@ -1425,13 +1433,57 @@ def create_app(db_file: Path | None = None, *, start_proactive: bool | None = No
             raise HTTPException(404, "找不到该对标作品")
         return item
 
-    @app.post("/api/benchmarks/accounts")
-    def api_add_benchmark_account(req: BenchmarkAccountReq) -> dict[str, Any]:
-        if not req.name.strip() or not req.url.strip():
-            raise HTTPException(400, "账号名和主页链接不能为空")
-        acc = benchmarks.add_benchmark_account(conn, req.name, req.platform, req.url)
+    @app.post("/api/benchmarks/accounts/resolve")
+    async def api_resolve_benchmark_account(req: BenchmarkResolveReq) -> dict[str, Any]:
         cfg = config.load_config()
-        return {"ok": True, "account": acc, "benchmarks": benchmarks.list_benchmarks(conn, cfg=cfg)}
+        try:
+            return await benchmarks.resolve_benchmark_input(req.input, cfg=cfg)
+        except ValueError as exc:
+            raise HTTPException(400, str(exc)) from exc
+        except Exception as exc:
+            raise HTTPException(502, str(exc)) from exc
+
+    @app.post("/api/benchmarks/accounts")
+    async def api_add_benchmark_account(req: BenchmarkAccountReq) -> dict[str, Any]:
+        cfg = config.load_config()
+        raw = (req.input or req.url or "").strip()
+        if not raw:
+            raise HTTPException(400, "请粘贴博主主页链接或单条视频链接")
+        resolved: dict[str, Any] = {}
+        try:
+            resolved = await benchmarks.resolve_benchmark_input(raw, cfg=cfg)
+        except ValueError as exc:
+            if not raw.startswith(("http://", "https://")) or not req.name.strip():
+                raise HTTPException(400, str(exc)) from exc
+        final_url = str(resolved.get("url") or raw).strip()
+        final_plat = str(req.platform or resolved.get("platform") or "douyin").strip()
+        final_name = str(req.name or resolved.get("name") or "").strip()
+        final_fans = int(req.followers or resolved.get("followers") or 0)
+        acc = benchmarks.add_benchmark_account(conn, final_name, final_plat, final_url, kind=req.kind, followers=final_fans)
+        return {
+            "ok": True,
+            "account": acc,
+            "resolved": resolved,
+            "benchmarks": benchmarks.list_benchmarks(conn, cfg=cfg),
+        }
+
+    @app.post("/api/benchmarks/sync-all")
+    async def api_sync_all_benchmarks(force: bool = True) -> dict[str, Any]:
+        cfg = config.load_config()
+        res = await benchmarks.sync_due_benchmark_accounts(
+            conn,
+            cfg=cfg,
+            min_interval_hours=0.0 if force else 20.0,
+            force=force,
+            allow_launch_chrome=True,
+        )
+        return {**res, "benchmarks": benchmarks.list_benchmarks(conn, cfg=cfg), "daemonLogs": _recent_logs()}
+
+    @app.post("/api/benchmarks/import-local")
+    def api_import_local_benchmarks() -> dict[str, Any]:
+        cfg = config.load_config()
+        res = benchmarks.import_local_content_studio_accounts(conn)
+        return {**res, "benchmarks": benchmarks.list_benchmarks(conn, cfg=cfg), "daemonLogs": _recent_logs()}
 
     @app.delete("/api/benchmarks/accounts/{acc_id}")
     def api_del_benchmark_account(acc_id: int) -> dict[str, Any]:
@@ -2052,11 +2104,29 @@ def create_app(db_file: Path | None = None, *, start_proactive: bool | None = No
         if req.cutAgentAllowExec is not None:
             patch["cutAgentAllowExec"] = bool(req.cutAgentAllowExec)
         cfg = config.save_config(patch)
+        added_bm = 0
+        for b in (req.benchmarks or []):
+            if not isinstance(b, dict):
+                continue
+            b_url = str(b.get("url") or "").strip()
+            if not b_url:
+                continue
+            benchmarks.add_benchmark_account(
+                conn,
+                str(b.get("name") or "").strip(),
+                str(b.get("platform") or "douyin").strip(),
+                b_url,
+                kind=str(b.get("kind") or "benchmark"),
+                followers=int(b.get("followers") or 0),
+            )
+            added_bm += 1
         names = "、".join(platforms.PLATFORM_SPECS[p]["name"] for p in enabled) or "暂不启用平台"
-        db.log_event(conn, "引导", f"{len(enabled)}/{len(platforms.PLAT_ORDER)} 平台", "完成平台按需选择", names[:60])
+        db.log_event(conn, "引导", f"{len(enabled)}/{len(platforms.PLAT_ORDER)} 平台", "完成初始配置", f"{names[:45]}" + (f" · 导入 {added_bm} 个对标" if added_bm else ""))
         return {
             "ok": True,
             "enabled": enabled,
+            "benchmarksAdded": added_bm,
+            "benchmarks": benchmarks.list_benchmarks(conn, cfg=cfg),
             "needsOnboarding": False,
             "platformStatus": platforms.get_platform_status_map(conn),
             "config": cfg,

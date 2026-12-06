@@ -366,7 +366,7 @@
   PS.cmdk = function () {
     const items = [
       { label: '中控 · 正在做与运营大屏', kind: '中控', hash: '#dashboard' },
-      { label: '日报 · 对标（AI 日报 / 搞钱 / 开发 / 对标爆款 / 素材库）', kind: '选题', hash: '#source' },
+      { label: '日报 · 对标（AI 日报含搞钱亮点 / 开发 / 对标爆款 / 素材库）', kind: '选题', hash: '#source' },
       { label: '对标爆款榜 · 按几倍平时排 & AI 拆解', kind: '选题', hash: '#feed' },
       { label: '选题池 & 写稿骨架', kind: '选题', hash: '#pool' },
       { label: '审稿 / 改写（三路诊断）', kind: '选题', hash: '#audit' },
@@ -890,12 +890,21 @@
       </button>`;
     }).join('');
 
+    const obBenchmarks = (PS.S.benchmarks?.tracked || []).map(x => ({
+      name: x.name,
+      platform: x.platform,
+      url: x.url,
+      kind: x.kind || 'benchmark',
+      followers: x.followers || 0,
+    }));
+
     const stepBody = () => {
       const stepper = `<div class="row" style="gap:6px;margin-bottom:10px;flex-wrap:wrap">
         ${[
           [1, '1. 选择发布平台'],
           [2, '2. 分配写稿与剪辑 Agent'],
-          [3, '3. 一次性装齐本地依赖'],
+          [3, '3. 填入对标账号'],
+          [4, '4. 一次性装齐本地依赖'],
         ].map(([n, lab]) => `<button type="button" data-ob-step="${n}" class="btn s ${step === n ? 'primary' : ''}">${lab}</button>`).join('')}
       </div>`;
 
@@ -962,6 +971,39 @@
         </div>`;
       }
 
+      if (step === 3) {
+        return `${stepper}
+        <div class="callout-warm" style="font-size:13px;line-height:1.6">
+          <b>先填 3~10 个对标或老师账号，工作台每天自动追踪他们的最新爆款。</b><br>
+          直接粘贴抖音 / 小红书 / B 站 / YouTube / X 的<b>主页链接、手机分享文案，或任意一条视频链接</b>，会自动反查作者主页（也可以稍后在「对标爆款库」里随时增删）。
+        </div>
+        <div class="card stack tight" style="background:var(--sunk);border:0">
+          <div class="row" style="gap:8px;flex-wrap:wrap;align-items:flex-end">
+            <div class="grow" style="min-width:220px">
+              <label class="sub" style="display:block;font-size:11.5px;margin-bottom:3px">主页链接 / 分享口令 / 单条视频链接</label>
+              <input type="text" id="obBmInput" placeholder="https://www.douyin.com/video/... 或主页链接 / @handle">
+            </div>
+            <div style="min-width:110px">
+              <label class="sub" style="display:block;font-size:11.5px;margin-bottom:3px">角色</label>
+              <select id="obBmKind"><option value="benchmark">对标账号</option><option value="teacher">老师账号</option></select>
+            </div>
+            <button type="button" class="btn primary s" id="obBmAdd" style="height:36px">+ 识别并添加</button>
+          </div>
+          <div id="obBmMsg" class="sub" style="font-size:12px"></div>
+          ${obBenchmarks.length ? `<div class="stack tight" style="margin-top:6px">
+            <b style="font-size:12.5px">已添加（${obBenchmarks.length} 个）：</b>
+            <div class="row" style="gap:6px;flex-wrap:wrap">
+              ${obBenchmarks.map((b, i) => `<span class="pill" style="display:inline-flex;align-items:center;gap:5px;padding:3px 9px">
+                ${PS.plogo(b.platform || 'douyin', 13)}
+                ${b.kind === 'teacher' ? '<span style="font-size:10px;color:var(--accent);font-weight:700">老师</span>' : ''}
+                <b>${PS.esc(b.name || b.url)}</b>
+                <button type="button" class="link-muted" data-ob-bmdel="${i}" style="font-size:11px">×</button>
+              </span>`).join('')}
+            </div>
+          </div>` : '<div class="sub" style="font-size:12px;padding:4px 0">暂未添加对标账号（可现在贴 1~3 个，或先点下一步跳过）。</div>'}
+        </div>`;
+      }
+
       const items = depsState?.items || [];
       const missingN = (depsState?.missingInstallable || []).length;
       return `${stepper}
@@ -1003,10 +1045,10 @@
           try {
             depsState = await PS.api('GET', '/api/deps');
             PS.S.deps = depsState;
-            if (step === 3) render();
+            if (step === 4) render();
           } catch (e) {}
         };
-        if (!depsState || initialStep === 3) fetchDeps();
+        if (!depsState || initialStep === 4) fetchDeps();
 
         const render = () => {
           const host = mb.querySelector('#obBodyHost');
@@ -1016,12 +1058,43 @@
           const nextBtn = mb.querySelector('#obNext');
           prevBtn.style.display = step > 1 ? '' : 'none';
           if (step === 1) nextBtn.textContent = '下一步：分配 Agent ›';
-          else if (step === 2) nextBtn.textContent = '下一步：检查本地依赖 ›';
+          else if (step === 2) nextBtn.textContent = '下一步：填入对标账号 ›';
+          else if (step === 3) nextBtn.textContent = '下一步：检查本地依赖 ›';
           else nextBtn.textContent = selected.size ? `完成配置，进入工作台（已选 ${selected.size} 平台）` : '完成配置，进入工作台';
 
           host.querySelectorAll('[data-ob-step]').forEach(b => b.onclick = () => {
             step = +b.dataset.obStep;
-            if (step === 3 && !depsState) fetchDeps();
+            if (step === 4 && !depsState) fetchDeps();
+            render();
+          });
+          host.querySelector('#obBmAdd')?.addEventListener('click', async e => {
+            const btn = e.currentTarget;
+            const raw = (host.querySelector('#obBmInput')?.value || '').trim();
+            const kind = host.querySelector('#obBmKind')?.value || 'benchmark';
+            const msg = host.querySelector('#obBmMsg');
+            if (!raw) return PS.toast('请先粘贴主页或视频链接', 'warn');
+            btn.disabled = true; btn.textContent = '识别中…';
+            if (msg) msg.textContent = '正在识别作者 Profile…';
+            try {
+              const r = await PS.api('POST', '/api/benchmarks/accounts/resolve', { input: raw });
+              if (!obBenchmarks.some(x => x.url === r.url)) {
+                obBenchmarks.push({
+                  name: r.name || r.externalId || '对标账号',
+                  platform: r.platform || 'douyin',
+                  url: r.url,
+                  kind,
+                  followers: r.followers || 0,
+                });
+              }
+              PS.toast(`已识别${r.fromVideo ? '（来自视频）' : ''}：${r.name || r.url} ✓`, 'good');
+              render();
+            } catch (err) {
+              btn.disabled = false; btn.textContent = '+ 识别并添加';
+              if (msg) msg.innerHTML = `<span style="color:var(--warn)">${PS.esc(err.message || '识别失败')}</span>`;
+            }
+          });
+          host.querySelectorAll('[data-ob-bmdel]').forEach(b => b.onclick = () => {
+            obBenchmarks.splice(+b.dataset.obBmdel, 1);
             render();
           });
           host.querySelectorAll('[data-ob-plat]').forEach(btn => btn.onclick = () => {
@@ -1072,9 +1145,9 @@
           close();
         };
         mb.querySelector('#obNext').onclick = async e => {
-          if (step < 3) {
+          if (step < 4) {
             step++;
-            if (step === 3) fetchDeps();
+            if (step === 4) fetchDeps();
             render();
             return;
           }
@@ -1088,14 +1161,16 @@
               aiBackend: pickedAi,
               cutAgentBackend: pickedCutAi,
               cutAgentAllowExec: allowExec,
+              benchmarks: obBenchmarks,
             });
             if (r.platformStatus) PS.S.platformStatus = { ...PS.S.platformStatus, ...r.platformStatus };
             if (r.config) PS.S.settings = { ...PS.S.settings, ...r.config };
+            if (r.benchmarks) PS.S.benchmarks = r.benchmarks;
             if (r.daemonLogs) PS.S.daemonLogs = r.daemonLogs;
             PS.S.needsOnboarding = false;
             PS.save();
             close();
-            PS.toast(`配置已保存：${r.enabled.length} 平台 · 剪辑执行${allowExec ? '已授权' : '只读规划'} ✓`, 'good');
+            PS.toast(`配置已保存：${r.enabled.length} 平台${r.benchmarksAdded ? ` · ${r.benchmarksAdded} 个对标账号` : ''} ✓`, 'good');
             PS.route();
           } catch (err) {
             PS.toast(err.message || '保存失败', 'warn');

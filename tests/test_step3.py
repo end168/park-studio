@@ -151,12 +151,9 @@ def test_saved_daily_pete_cards_and_dev_daily(tmp_path: Path, monkeypatch) -> No
 
     sv = client.get("/api/source/saved").json()
     assert sv["day"] == "2026-11-18"
-    assert len(sv["cards"]) == 1
-    assert sv["cards"][0]["results"][0]["value"] == "$12,400"
+    # Pete 角色已移除，仅保留个人收藏/剪藏，不再把 011_pete 机会卡混入
+    assert sv["cards"] == []
     assert len(sv["items"]) == 1
-
-    st = client.post("/api/source/moneycard-state", json={"id": sv["cards"][0]["id"], "state": "wait"}).json()
-    assert st["ok"] is True
 
     dv = client.get("/api/source/dev").json()
     assert len(dv["sections"]) >= 1

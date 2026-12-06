@@ -302,19 +302,13 @@ def get_saved_daily(
     conn: sqlite3.Connection | None = None,
     cfg: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
-    """搞钱日报一天一期（严格对齐 topic-studio 管理员版：Pete 商业机会卡 + Park 个人收藏/剪藏）。"""
+    """个人收藏与剪藏按天聚合（已移除独立 Pete 角色；钱与用户增长高亮已合并置顶到 AI 日报）。"""
     cfg = cfg or config.load_config()
     root = Path(str(cfg.get("obsidianPath") or "")).expanduser()
     folders = cfg.get("obsidianFolders") or {}
 
-    states = _load_card_states(conn)
-    cards = scan_pete_cards(cfg)
-    card_urls = {vault.url_key(c["url"]) for c in cards if c.get("url")}
-
+    card_urls: set[str] = set()
     by_day: dict[str, dict[str, list[dict[str, Any]]]] = {}
-    for c in cards:
-        c_view = {**c, "state": states.get(c["id"], "ok")}
-        by_day.setdefault(c["day"], {"cards": [], "items": []})["cards"].append(c_view)
 
     # 扫描 002_个人收藏 与 002_clippings（最多近 120 篇以保证极速响应）
     for key, tag in (("saved", "收藏"), ("clippings", "剪下")):

@@ -306,6 +306,154 @@ def list_newsletter_issues(cfg: dict[str, Any] | None = None, limit: int = 90) -
     ]
 
 
+_UNVERIFIED_RE = re.compile(r"未经核验|未核验|自述|自报|据称|未披露|未说明比较基期|尚缺.*依据|未公布")
+
+# 仅匹配「钱（收入/ARR/MRR/变现/订阅/客单）」与「流量/用户增长（涨粉/粉丝/播放/View/日活/用户/收藏/Star）」硬数字，过滤模型参数/版本/日期
+_MONEY_NUM_PATTERNS: list[tuple[re.Pattern[str], str]] = [
+    (re.compile(r"((?:[$¥￥]\s*)?\d[\d,.]*(?:\s*(?:万亿|亿|万|[kKmMbB]))?\+?\s*(?:美元|美金|人民币|万元|亿元|元))(?=[^。；，,\n]{0,14}(?:年化收入|年收入|月收入|营收|收入|ARR|MRR|变现|赚|盈利|成交|客单|订阅|付费|收费|卖|定价|估值|融资))", re.I), ""),
+    (re.compile(r"(?:年化收入|年收入|月收入|营收|收入|ARR|MRR|赚了|赚到|成交|客单价|定价|售价|收费|变现)[^。；，,\n]{0,8}?((?:[$¥￥]\s*)?\d[\d,.]*(?:\s*(?:万亿|亿|万|[kKmMbB]))?\+?\s*(?:美元|美金|人民币|万元|亿元|元)?)", re.I), "收入"),
+    (re.compile(r"([$¥￥]\s*\d[\d,.]*(?:\s*(?:万|亿|[kKmMbB]))?\+?(?:\s*/\s*(?:月|年|mo|yr))?)", re.I), "金额"),
+    (re.compile(r"((?:付费订阅|订阅|营收|收入|GMV|ARR|MRR)[^。；，,\n]{0,8}?(?:翻倍|暴涨|增长(?:超过|超)?\s*\d[\d,.]*%|\d+(?:\.\d+)?\s*倍))", re.I), "付费增长"),
+]
+
+_GROWTH_NUM_PATTERNS: list[tuple[re.Pattern[str], str]] = [
+    (re.compile(r"(?:涨粉|新增粉丝|粉丝(?:数|量|破|达|超)?|关注者)[^。；，,\n]{0,6}?(\d[\d,.]*(?:\s*(?:万|亿|[kKmMwW]))?\+?)", re.I), "涨粉"),
+    (re.compile(r"(\d[\d,.]*(?:\s*(?:万|亿|[kKmMwW]))?\+?)\s*(?:名|位|个)?(?:新增)?(?:粉|粉丝|关注者)", re.I), "粉丝"),
+    (re.compile(r"(?:播放(?:量)?|浏览(?:量)?|曝光(?:量)?|阅读(?:量)?|观看(?:量)?|views?)[^。；，,\n]{0,6}?(\d[\d,.]*(?:\s*(?:万|亿|[kKmMwW]))?\+?)", re.I), "浏览/播放"),
+    (re.compile(r"(\d[\d,.]*(?:\s*(?:万|亿|[kKmMwW]))?\+?)\s*(?:次?播放|次?浏览|曝光|views?|收藏|点赞|赞|stars?|星标)", re.I), "流量/互动"),
+    (re.compile(r"(?:日活|月活|DAU|MAU|活跃用户|注册用户|用户(?:数|量|规模))[^。；，,\n]{0,10}?((?:增长(?:超过|超)?\s*\d[\d,.]*%)|(?:翻倍)|(?:\d[\d,.]*(?:\s*(?:万|亿|[kKmM]))?\+?))", re.I), "用户增长"),
+]
+
+_MONEY_CTX_LABELS: tuple[tuple[str, str], ...] = (
+    ("年化收入", "年化收入"),
+    ("ARR", "ARR"),
+    ("MRR", "MRR"),
+    ("月收入", "月收入"),
+    ("营收", "营收"),
+    ("收入", "收入"),
+    ("付费订阅", "付费订阅"),
+    ("订阅", "订阅"),
+    ("客单", "客单价"),
+    ("成交", "成交"),
+    ("赚", "收入"),
+    ("收费", "收费"),
+    ("定价", "定价"),
+    ("变现", "变现"),
+)
+
+
+def _infer_money_label(clause: str, fallback: str) -> str:
+    low = clause.lower()
+    for kw, lab in _MONEY_CTX_LABELS:
+        if kw.lower() in low:
+            return lab
+    return fallback or "商业数字"
+
+
+def extract_money_growth_stats(title: str, summary: str) -> list[dict[str, str]]:
+    """从单条 AI 日报中提取「钱 + 流量/用户增长」硬数字（严格排除模型参数、显存、日期、纯技术耗时）。"""
+    text = f"{title or ''}。{summary or ''}"
+    stats: list[dict[str, str]] = []
+    seen_vals: set[str] = set()
+
+    def _add(val: str, label: str, kind: str) -> None:
+        v = re.sub(r"\s+", " ", (val or "").strip())
+        if not v or len(v) > 26:
+            return
+        norm = re.sub(r"[\s,+]+", "", v.lower())
+        if not norm or norm in seen_vals:
+            return
+        # 过滤纯年份（2024–2030）与孤立小数字（如 1、2）
+        if re.fullmatch(r"20[23]\d", norm):
+            return
+        if re.fullmatch(r"\d", norm) and label not in ("付费增长", "用户增长"):
+            return
+        seen_vals.add(norm)
+        stats.append({"value": v, "label": label, "kind": kind})
+
+    # 1. 钱（优先排最前）
+    for pat, default_lab in _MONEY_NUM_PATTERNS:
+        for m in pat.finditer(text):
+            raw_val = m.group(1).strip()
+            ctx = text[max(0, m.start() - 12): min(len(text), m.end() + 18)]
+            # 排除纯硬件规格或厂商 API 每百万 token 定价（不属于商业营收/变现数字）
+            if re.search(r"\b(?:GB|TB|MB|FLOPs|ms|毫秒|核|B参数)\b", raw_val, re.I):
+                continue
+            if re.search(r"token\s*定价|每百万.*token|输入[／/]输出", ctx, re.I):
+                continue
+            if re.fullmatch(r"\d+\.\d+", raw_val) and not re.search(r"[$¥￥美元美金元万亿kKmMbB]", raw_val):
+                continue
+            if default_lab == "付费增长":
+                # 拆出更精炼的徽章文案
+                vm = re.search(r"(翻倍|\+?\d[\d,.]*%|\d+(?:\.\d+)?\s*倍)", raw_val)
+                val_short = vm.group(1) if vm else raw_val[:14]
+                if val_short.endswith("%") and not val_short.startswith("+"):
+                    val_short = f"+{val_short}"
+                _add(val_short, _infer_money_label(raw_val, "付费订阅"), "money")
+            else:
+                _add(raw_val, _infer_money_label(ctx, default_lab), "money")
+
+    # 2. 流量与用户增长
+    for pat, default_lab in _GROWTH_NUM_PATTERNS:
+        for m in pat.finditer(text):
+            raw_val = m.group(1).strip()
+            ctx = text[max(0, m.start() - 10): min(len(text), m.end() + 12)]
+            if default_lab == "用户增长":
+                pm = re.search(r"(\d[\d,.]*%)", raw_val)
+                if pm:
+                    val_short = f"+{pm.group(1)}"
+                elif "翻倍" in raw_val:
+                    val_short = "翻倍"
+                else:
+                    val_short = raw_val
+                lab = "日活" if ("日活" in ctx or "DAU" in ctx.upper()) else ("月活" if ("月活" in ctx or "MAU" in ctx.upper()) else "用户增长")
+                _add(val_short, lab, "growth")
+            elif default_lab == "流量/互动":
+                full = m.group(0)
+                lab = "Star" if re.search(r"star|星标", full, re.I) else ("收藏" if "收藏" in full else ("点赞" if "赞" in full else "播放/浏览"))
+                _add(raw_val, lab, "growth")
+            else:
+                _add(raw_val, default_lab, "growth")
+
+    # 钱排前，流量/用户增长排后，最多取 3 个最硬指标
+    stats.sort(key=lambda s: 0 if s["kind"] == "money" else 1)
+    return stats[:3]
+
+
+def build_newsletter_highlights(parts: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """从当日 AI 日报各分组中自动抽出含「钱 + 流量/用户增长」硬数字的高亮条，置顶展示。"""
+    out: list[dict[str, Any]] = []
+    seen_ids: set[str] = set()
+    for p in parts:
+        for g in p.get("groups") or []:
+            for it in g.get("items") or []:
+                iid = str(it.get("id") or "")
+                if not iid or iid in seen_ids:
+                    continue
+                stats = extract_money_growth_stats(str(it.get("title") or ""), str(it.get("summary") or ""))
+                if not stats:
+                    continue
+                seen_ids.add(iid)
+                full_txt = f"{it.get('title') or ''} {it.get('summary') or ''}"
+                has_money = any(s["kind"] == "money" for s in stats)
+                out.append({
+                    "id": iid,
+                    "title": it.get("title") or "",
+                    "author": it.get("author") or "",
+                    "site": it.get("site") or "",
+                    "url": it.get("url") or "",
+                    "group": it.get("group") or p.get("name") or "",
+                    "summary": it.get("summary") or "",
+                    "hasDeep": bool(it.get("hasDeep")),
+                    "stats": stats,
+                    "hasMoney": has_money,
+                    "unverified": bool(_UNVERIFIED_RE.search(full_txt)),
+                })
+    # 带钱的数字排最前，其次按命中硬指标数量排序
+    out.sort(key=lambda x: (0 if x["hasMoney"] else 1, -len(x["stats"])))
+    return out
+
+
 def parse_newsletter_issue(
     day: str | None = None,
     *,
@@ -373,6 +521,7 @@ def parse_newsletter_issue(
             out_parts.append({"name": p["name"], "count": part_count, "groups": out_groups})
             total_items += part_count
 
+    highlights = build_newsletter_highlights(out_parts)
     display_title = f"每日 AI 情报 · {picked['day']}"
     return {
         "day": picked["day"],
@@ -383,6 +532,7 @@ def parse_newsletter_issue(
         "file": picked["file"],
         "days": days,
         "total": total_items,
+        "highlights": highlights,
         "parts": out_parts,
     }
 

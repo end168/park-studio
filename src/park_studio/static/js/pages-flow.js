@@ -19,9 +19,13 @@
   const NUM_RE = /(<a\b[^>]*>[\s\S]*?<\/a>|https?:\/\/[^\s<]+)|([$¥￥]\d[\d,.]*\+?|\d[\d,.]*\s*(?:万|亿)\+?|\d{1,3}(?:,\d{3})+\+?)/g;
   const bigNums = html => html.replace(NUM_RE, (m, keep, n) => keep ? m : `<b class="money-num">${n}</b>`);
 
-  function renderNewsletterReader(it, loading = false) {
+  function renderNewsletterReader(it, loading = false, hlStats = null) {
     if (!it) return '<p class="sub" style="padding:36px 0;text-align:center">点左边任意一条，在这里读全文。</p>';
     const meta = [it.author, it.site, cnMonthDay(it.day)].filter(Boolean).join(' · ');
+    const stats = Array.isArray(hlStats?.stats) ? hlStats.stats : [];
+    const statsHtml = stats.length
+      ? `<div class="money-stats" style="margin:10px 0 12px">${stats.map(s => `<div class="money-stat"><b>${PS.esc(s.value)}</b><span class="sub">${PS.esc(s.label)}</span></div>`).join('')}${hlStats?.unverified ? '<span class="pill" style="align-self:center;font-size:11px">原文注：自述 / 未经独立核验</span>' : ''}</div>`
+      : '';
     const deepHtml = it.deep
       ? `<div class="src-deep"><div class="src-full-h">深读</div><div class="src-md">${PS.md(it.deep)}</div></div>`
       : '';
@@ -41,9 +45,10 @@
           <button class="btn primary s" type="button" id="addTopicBtn">+ 加入选题</button>
         </div>
       </div>
+      ${statsHtml}
       <div class="src-daily">
         ${it.group ? `<span class="src-cat-pill">${PS.esc(it.group)}</span>` : ''}
-        ${it.summary ? `<p>${PS.esc(it.summary)}</p>` : ''}
+        ${it.summary ? `<p>${bigNums(PS.esc(it.summary))}</p>` : ''}
       </div>
       ${deepHtml}
       ${origHtml}
@@ -181,9 +186,26 @@
 
     if (srcTab === 'newsletter' && iss && iss.parts?.length) {
       iss.parts.forEach(p => p.groups.forEach(g => g.items.forEach(it => flatItems.push(it))));
+      const highlights = Array.isArray(iss.highlights) ? iss.highlights : [];
+      const hlById = new Map(highlights.map(h => [h.id, h]));
       if (!srcItemId || !flatItems.some(x => x.id === srcItemId)) {
-        srcItemId = flatItems[0]?.id || '';
+        srcItemId = highlights[0]?.id || flatItems[0]?.id || '';
       }
+      const highlightHtml = highlights.length ? `
+        <div class="src-day" style="background:color-mix(in srgb,var(--accent-soft) 55%,var(--sunk));color:var(--accent)">💰 搞钱与增长亮点 ${highlights.length} 条</div>
+        ${highlights.map(h => `
+          <div class="src-row ${h.id === srcItemId ? 'on' : ''}" data-open="${PS.esc(h.id)}" style="border-left:3px solid var(--accent)">
+            <div class="row wrap" style="gap:5px;margin-bottom:4px">
+              ${(h.stats || []).map(s => `<span class="pill ${s.kind === 'money' ? 'hot' : 'accent'}" style="padding:1px 7px;font-size:11px;font-weight:700">${PS.esc(s.value)} ${PS.esc(s.label)}</span>`).join('')}
+              ${h.unverified ? '<span class="pill" style="padding:1px 6px;font-size:10px;opacity:.75">自述/未核验</span>' : ''}
+            </div>
+            <div><button class="src-t" type="button" data-open="${PS.esc(h.id)}">${PS.esc(h.title)}</button>${origLink(h.url)}</div>
+            <div class="src-meta" style="margin-top:2px">
+              <span class="sub">${PS.esc([h.group, h.author, h.site].filter(Boolean).join(' · '))}</span>
+            </div>
+          </div>
+        `).join('')}
+      ` : '';
       const listHtml = `
         <div class="src-issue-h">
           <div class="min0">
@@ -194,6 +216,7 @@
             ${(iss.days || [iss.day]).map(d => `<option value="${PS.esc(d)}" ${d === iss.day ? 'selected' : ''}>${PS.esc(d)}</option>`).join('')}
           </select>
         </div>
+        ${highlightHtml}
         ${iss.parts.map(p => `
           <div class="src-day">${PS.esc(p.name)} ${p.count} 条</div>
           ${p.groups.map(g => `
@@ -202,6 +225,7 @@
               <div class="src-row ${it.id === srcItemId ? 'on' : ''}" data-open="${PS.esc(it.id)}">
                 <div class="src-meta">
                   <span class="sub">${PS.esc([it.author, it.site].filter(Boolean).join(' · '))}</span>
+                  ${hlById.has(it.id) ? '<span class="pill hot" style="padding:1px 6px;font-size:10.5px">💰 亮点</span>' : ''}
                   ${it.hasDeep ? '<span class="pill info" style="padding:1px 6px;font-size:10.5px">深读</span>' : ''}
                 </div>
                 <div><button class="src-t" type="button" data-open="${PS.esc(it.id)}">${PS.esc(it.title)}</button>${origLink(it.url)}</div>
@@ -216,7 +240,7 @@
       const cached = cacheKey ? itemDetailCache.get(cacheKey) : null;
       body = `<div class="src-split" id="srcSplit">
         <div class="card flush src-list" id="srcList">${listHtml}</div>
-        <div class="card src-read" id="srcRead">${renderNewsletterReader(cached || activeBasic, !cached && !!activeBasic)}</div>
+        <div class="card src-read" id="srcRead">${renderNewsletterReader(cached || activeBasic, !cached && !!activeBasic, hlById.get(srcItemId))}</div>
       </div>`;
     } else if (srcTab === 'saved' && savedD && (savedD.cards?.length || savedD.items?.length)) {
       const cards = savedD.cards || [];
@@ -329,15 +353,15 @@
       <div class="ph">
         <div>
           <h1>找 · 日报与对标</h1>
-          <p>AI 日报、搞钱日报（Pete 机会卡 + 收藏）、开发日报与 Park 的对标，默认看最新一天，往期右上角切换。</p>
+          <p>AI 日报（顶部自动高亮钱与流量/用户增长数字）、开发日报、对标爆款与个人收藏，默认看最新一天。</p>
         </div>
         <div class="acts">
           <div class="seg">
             <button class="${srcTab === 'newsletter' ? 'on' : ''}" onclick="location.hash='#source/newsletter'">AI 日报 ${newsCount}</button>
-            <button class="${srcTab === 'saved' ? 'on' : ''}" onclick="location.hash='#source/saved'">搞钱日报 ${savedCount}</button>
             <button class="${srcTab === 'dev' ? 'on' : ''}" onclick="location.hash='#source/dev'">开发日报</button>
             <button onclick="location.hash='#feed'">对标爆款 ${PS.S.benchmarks?.total || ''}</button>
             <button onclick="location.hash='#materials'">素材库</button>
+            <button class="${srcTab === 'saved' ? 'on' : ''}" onclick="location.hash='#source/saved'">个人收藏 ${savedCount}</button>
           </div>
         </div>
       </div>
@@ -368,6 +392,7 @@
     };
 
     if (srcTab === 'newsletter' && iss && flatItems.length) {
+      const hlById = new Map((Array.isArray(iss.highlights) ? iss.highlights : []).map(h => [h.id, h]));
       let currentDetail = itemDetailCache.get(`${iss.day}:${srcItemId}`) || flatItems.find(x => x.id === srcItemId);
       let reqSeq = 0;
       const readBox = main.querySelector('#srcRead');
@@ -378,29 +403,30 @@
         const basic = flatItems.find(x => x.id === id);
         if (!basic) return;
         listBox.querySelectorAll('.src-row.on').forEach(el => el.classList.remove('on'));
-        listBox.querySelector(`.src-row[data-open="${id}"]`)?.classList.add('on');
+        listBox.querySelectorAll(`.src-row[data-open="${id}"]`).forEach(el => el.classList.add('on'));
         const ck = `${iss.day}:${id}`;
+        const hl = hlById.get(id);
         if (itemDetailCache.has(ck)) {
           currentDetail = itemDetailCache.get(ck);
-          readBox.innerHTML = renderNewsletterReader(currentDetail, false);
+          readBox.innerHTML = renderNewsletterReader(currentDetail, false, hl);
           readBox.scrollTop = 0;
           bindAddTopic(() => currentDetail);
           return;
         }
         const mine = ++reqSeq;
         currentDetail = basic;
-        readBox.innerHTML = renderNewsletterReader(basic, true);
+        readBox.innerHTML = renderNewsletterReader(basic, true, hl);
         readBox.scrollTop = 0;
         try {
           const detail = await PS.api('GET', `/api/source/newsletter/item?day=${encodeURIComponent(iss.day)}&id=${encodeURIComponent(id)}`);
           if (mine !== reqSeq) return;
           itemDetailCache.set(ck, detail);
           currentDetail = detail;
-          readBox.innerHTML = renderNewsletterReader(detail, false);
+          readBox.innerHTML = renderNewsletterReader(detail, false, hl);
           bindAddTopic(() => currentDetail);
         } catch (e) {
           if (mine !== reqSeq) return;
-          readBox.innerHTML = renderNewsletterReader(basic, false);
+          readBox.innerHTML = renderNewsletterReader(basic, false, hl);
           bindAddTopic(() => currentDetail);
         }
       };
@@ -476,9 +502,9 @@
   // ==================== 选题 · 爆款榜（#feed） & 拆解报告（#chai） ====================
   let feedScope = 'shared'; // shared | mine
 
-  // ==================== 选题 · 找：真实对标爆款库（002_对标内容 + 追踪账号 CDP 抓取 + 本地 Agent 拆解） ====================
+  // ==================== 选题 · 找：真实对标爆款库（002_对标内容 + 追踪账号每日抓取 + 本地 Agent 拆解） ====================
   let bmAuthor = '';
-  let bmSort = 'multiple';
+  let bmSort = 'latest';
   let bmSelId = '';
   const bmDetailCache = new Map();
 
@@ -632,14 +658,18 @@
       </div>`).join('') || '<div style="padding:24px" class="sub">暂无对标内容，点右上角添加对标账号或配置 Obsidian 对标目录。</div>'}`;
 
     const trackedBar = (bm.tracked || []).length
-      ? `<div class="card row" style="padding:10px 14px;flex-wrap:wrap;gap:8px">
-          <span class="sub" style="font-size:12px;font-weight:600">已追踪主页：</span>
-          ${bm.tracked.map(acc => `<span class="pill" style="display:inline-flex;align-items:center;gap:6px;padding:3px 10px">
-            ${PS.plogo(acc.platform, 14)}<b>${PS.esc(acc.name)}</b>
+      ? `<div class="card row" style="padding:10px 14px;flex-wrap:wrap;gap:8px;align-items:center">
+          <span class="sub" style="font-size:12px;font-weight:600">每日追踪（${bm.tracked.length}）：</span>
+          ${bm.tracked.map(acc => `<span class="pill" style="display:inline-flex;align-items:center;gap:5px;padding:3px 9px">
+            ${PS.plogo(acc.platform, 14)}
+            ${acc.kind === 'teacher' ? '<span style="font-size:10px;padding:0 4px;border-radius:4px;background:var(--accent-soft);color:var(--accent);font-weight:700">老师</span>' : ''}
+            <b>${PS.esc(acc.name)}</b>
             <span class="sub" style="font-size:11px">${PS.esc(acc.last_fetched_at)}</span>
             <button type="button" class="link-muted" data-bm-fetch="${acc.id}" style="font-size:11.5px;color:var(--accent)">抓最新</button>
             <button type="button" class="link-muted" data-bm-del="${acc.id}" style="font-size:11px">×</button>
           </span>`).join('')}
+          <span class="grow"></span>
+          <button type="button" class="btn s" id="bmSyncAllBtn">🔄 更新全部对标</button>
         </div>`
       : '';
 
@@ -657,9 +687,9 @@
             ${TEARDOWN_MODES.map(m => `<button class="${tdMode === m.id ? 'on' : ''}" data-tdm="${m.id}">${m.label}</button>`).join('')}
           </div>
           <div class="seg">
+            <button class="${bmSort === 'latest' ? 'on' : ''}" data-bms="latest">最新</button>
             <button class="${bmSort === 'multiple' ? 'on' : ''}" data-bms="multiple">按几倍平时</button>
             <button class="${bmSort === 'likes' ? 'on' : ''}" data-bms="likes">按点赞</button>
-            <button class="${bmSort === 'latest' ? 'on' : ''}" data-bms="latest">最新</button>
           </div>
           <button class="btn" id="bmAddAccBtn">+ 添加对标账号</button>
           <button class="btn" id="bmUrlTearBtn">${PS.icon('spark', 'sm')}贴链接一键拆解</button>
@@ -847,26 +877,100 @@
       PS.pages.feed();
     });
 
+    main.querySelector('#bmSyncAllBtn')?.addEventListener('click', async e => {
+      const btn = e.currentTarget;
+      btn.disabled = true; btn.textContent = '全量抓取中…';
+      try {
+        const r = await PS.api('POST', '/api/benchmarks/sync-all?force=true', {});
+        PS.S.benchmarks = r.benchmarks;
+        PS.toast(`已同步 ${r.synced}/${r.checked} 个账号，入库 ${r.fetchedTotal} 条作品${r.viralHits?.length ? `（发现 ${r.viralHits.length} 条 3× 爆款！）` : ''} ✓`, 'good');
+        PS.pages.feed();
+      } catch (err) {
+        btn.disabled = false; btn.textContent = '🔄 更新全部对标';
+        PS.toast(err.message || '批量抓取失败', 'warn');
+      }
+    });
+
     main.querySelector('#bmAddAccBtn').onclick = () => {
+      let resolvedCache = null;
       PS.modal({
-        title: '添加对标账号（支持专用 Chrome 抓取最新作品）',
+        title: '添加对标 / 老师账号（支持主页链接或单条视频自动反查作者）',
+        wide: true,
         body: `<div class="stack">
-          <div><label class="sub" style="display:block;margin-bottom:4px">博主昵称</label><input type="text" id="baName" placeholder="如 dontbesilent / 某科技博主"></div>
-          <div><label class="sub" style="display:block;margin-bottom:4px">平台</label><select id="baPlat"><option value="douyin">抖音</option><option value="bilibili">B 站</option><option value="youtube">YouTube</option><option value="xhs">小红书</option><option value="tiktok">TikTok</option></select></div>
-          <div><label class="sub" style="display:block;margin-bottom:4px">博主主页链接</label><input type="url" id="baUrl" placeholder="https://www.douyin.com/user/... 或 https://space.bilibili.com/..."></div>
+          <div class="callout-warm" style="font-size:13px;line-height:1.6">
+            <b>Topic Studio 同款智能识别：</b>直接粘贴抖音/小红书/B 站/YouTube/X 的<b>主页链接、手机整段分享口令，或任意一条视频链接</b>，自动识别作者 Profile 并纳入每日追踪。
+          </div>
+          <div class="row" style="gap:8px;align-items:flex-end">
+            <div class="grow">
+              <label class="sub" style="display:block;margin-bottom:4px">主页链接 / 分享口令 / 单条视频链接</label>
+              <input type="text" id="baInput" placeholder="https://www.douyin.com/video/... 或 https://v.douyin.com/... 或 @username">
+            </div>
+            <button type="button" class="btn" id="baResolveBtn" style="height:36px">自动识别作者</button>
+          </div>
+          <div id="baResolvedBox" class="sub" style="font-size:12px"></div>
+          <div class="row" style="gap:10px;flex-wrap:wrap">
+            <div class="grow" style="min-width:160px">
+              <label class="sub" style="display:block;margin-bottom:4px">博主昵称（识别后可微调）</label>
+              <input type="text" id="baName" placeholder="自动识别或手动填写">
+            </div>
+            <div style="min-width:120px">
+              <label class="sub" style="display:block;margin-bottom:4px">平台</label>
+              <select id="baPlat"><option value="douyin">抖音</option><option value="bilibili">B 站</option><option value="youtube">YouTube</option><option value="xhs">小红书</option><option value="x">X</option></select>
+            </div>
+            <div style="min-width:120px">
+              <label class="sub" style="display:block;margin-bottom:4px">账号角色</label>
+              <select id="baKind"><option value="benchmark">对标账号</option><option value="teacher">老师账号</option></select>
+            </div>
+          </div>
         </div>`,
-        foot: `<button class="btn" data-close>取消</button><button class="btn primary" id="baSave">添加并保存</button>`,
+        foot: `<button class="btn" data-close>取消</button><button class="btn primary" id="baSave">添加并每日追踪</button>`,
         onOpen(mb, close) {
-          mb.querySelector('#baSave').onclick = async () => {
+          const runResolve = async () => {
+            const raw = mb.querySelector('#baInput').value.trim();
+            if (!raw) return PS.toast('请先粘贴主页或视频链接', 'warn');
+            const btn = mb.querySelector('#baResolveBtn');
+            const box = mb.querySelector('#baResolvedBox');
+            btn.disabled = true; btn.textContent = '识别中…';
+            box.textContent = '正在展开短链 / 反查作者 Profile…';
+            try {
+              const r = await PS.api('POST', '/api/benchmarks/accounts/resolve', { input: raw });
+              resolvedCache = r;
+              if (r.name && !mb.querySelector('#baName').value.trim()) mb.querySelector('#baName').value = r.name;
+              if (r.platform) mb.querySelector('#baPlat').value = r.platform;
+              box.innerHTML = `<span class="pill good" style="font-size:11px">✓ 已识别${r.fromVideo ? '（从视频自动反查作者）' : ''}</span> <code class="mono" style="font-size:11.5px">${PS.esc(r.url)}</code>`;
+            } catch (err) {
+              resolvedCache = null;
+              box.innerHTML = `<span style="color:var(--warn)">${PS.esc(err.message || '识别失败')}</span>`;
+            } finally {
+              btn.disabled = false; btn.textContent = '自动识别作者';
+            }
+          };
+          mb.querySelector('#baResolveBtn').onclick = runResolve;
+          mb.querySelector('#baSave').onclick = async e => {
+            const btn = e.currentTarget;
+            const raw = mb.querySelector('#baInput').value.trim();
             const name = mb.querySelector('#baName').value.trim();
             const platform = mb.querySelector('#baPlat').value;
-            const url = mb.querySelector('#baUrl').value.trim();
-            if (!name || !url) return PS.toast('请填博主昵称和主页链接', 'warn');
-            const r = await PS.api('POST', '/api/benchmarks/accounts', { name, platform, url });
-            PS.S.benchmarks = r.benchmarks;
-            close();
-            PS.toast(`已添加对标账号「${name}」，点击「抓最新」即可抓取`, 'good');
-            PS.pages.feed();
+            const kind = mb.querySelector('#baKind').value;
+            if (!raw) return PS.toast('请粘贴主页链接或单条视频链接', 'warn');
+            btn.disabled = true; btn.textContent = '识别并保存中…';
+            try {
+              const r = await PS.api('POST', '/api/benchmarks/accounts', {
+                input: resolvedCache?.url || raw,
+                url: resolvedCache?.url || raw,
+                name: name || resolvedCache?.name || '',
+                platform: platform || resolvedCache?.platform || '',
+                kind,
+                followers: resolvedCache?.followers || 0,
+              });
+              PS.S.benchmarks = r.benchmarks;
+              close();
+              PS.toast(`已添加${kind === 'teacher' ? '老师' : '对标'}账号「${r.account.name}」并加入每日追踪 ✓`, 'good');
+              PS.pages.feed();
+            } catch (err) {
+              btn.disabled = false; btn.textContent = '添加并每日追踪';
+              PS.toast(err.message || '添加失败', 'warn');
+            }
           };
         },
       });

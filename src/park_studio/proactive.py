@@ -527,6 +527,9 @@ class ProactiveWatcher:
         self._stop.set()
 
     def _loop(self) -> None:
+        import asyncio
+        from . import benchmarks
+
         # 启动后稍等 3 秒再首次巡检，不拖慢冷启动
         if self._stop.wait(3.0):
             return
@@ -540,6 +543,33 @@ class ProactiveWatcher:
                     now_m = time.monotonic()
                     if self._last_signal_mono == 0.0 or (now_m - self._last_signal_mono) >= sig_interval:
                         scan_signals_once(self._conn, cfg)
+                        # 每日自动巡检已追踪的对标与老师账号（非静默且超 20 小时自动同步；不强拉离线 Chrome）
+                        try:
+                            if not is_quiet_hours(cfg):
+                                bm_res = asyncio.run(
+                                    benchmarks.sync_due_benchmark_accounts(
+                                        self._conn,
+                                        cfg=cfg,
+                                        min_interval_hours=20.0,
+                                        force=False,
+                                        allow_launch_chrome=False,
+                                    )
+                                )
+                                for hit in (bm_res.get("viralHits") or [])[:5]:
+                                    push_inbox_item(
+                                        self._conn,
+                                        dedup_key=f"bm_viral:{hit.get('url') or hit.get('title')}",
+                                        kind="benchmark_viral",
+                                        severity="high",
+                                        title=f"对标新爆款 {hit.get('multiple')}×：{hit.get('author')}《{str(hit.get('title') or '')[:18]}》",
+                                        body=f"赞 {int(hit.get('likes') or 0):,} · 点击进入对标爆款库一键拆解并切入选题。",
+                                        route="#feed",
+                                        payload=hit,
+                                        cfg=cfg,
+                                        notify=True,
+                                    )
+                        except Exception:
+                            pass
                         self._last_signal_mono = now_m
                 poll_s = max(3, int(cfg.get("watchPollSec") or 8))
             except Exception:
