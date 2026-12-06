@@ -568,6 +568,22 @@ class ProactiveWatcher:
                                         cfg=cfg,
                                         notify=True,
                                     )
+                                # 每日增量全自动管线：对近 7 天新发布且未拆解的对标视频自动转写 + AI 拆解
+                                if cfg.get("benchmarkAutoTeardown", True) and int(bm_res.get("synced") or 0) > 0:
+                                    td_res = benchmarks.auto_teardown_recent_benchmarks(self._conn, cfg=cfg)
+                                    for item in (td_res.get("processed") or [])[:5]:
+                                        push_inbox_item(
+                                            self._conn,
+                                            dedup_key=f"bm_td:{item.get('id')}",
+                                            kind="benchmark_teardown",
+                                            severity="normal",
+                                            title=f"已自动拆解对标新片：{item.get('author')}《{str(item.get('title') or '')[:18]}》",
+                                            body=f"主线：{str(item.get('mainline') or '')[:60]} · 点进去直接挑 7 角度开写。",
+                                            route="#feed",
+                                            payload=item,
+                                            cfg=cfg,
+                                            notify=True,
+                                        )
                         except Exception:
                             pass
                         self._last_signal_mono = now_m

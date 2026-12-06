@@ -651,6 +651,7 @@
       ${items.map(it => `<div class="src-row ${it.id === bmSelId ? 'on' : ''}" data-bmid="${PS.esc(it.id)}">
         <div class="src-meta">
           ${it.multiple > 0 ? `<span class="pill ${it.multiple >= 3 ? 'accent' : ''}" style="padding:1px 7px;font-size:11px">${it.multiple}×</span>` : ''}
+          ${it.mainline ? '<span class="pill good" style="padding:1px 6px;font-size:10.5px">已拆解</span>' : ''}
           <span class="sub">${PS.esc(it.author)}${it.likes ? ` · 赞 ${PS.kfmt(it.likes)}` : ''}${it.published ? ` · ${it.published.slice(5)}` : ''}</span>
         </div>
         <div><button class="src-t" type="button" data-bmid="${PS.esc(it.id)}">${PS.esc(it.title)}</button>${origLink(it.url)}</div>
@@ -669,6 +670,7 @@
             <button type="button" class="link-muted" data-bm-del="${acc.id}" style="font-size:11px">×</button>
           </span>`).join('')}
           <span class="grow"></span>
+          <button type="button" class="btn s" id="bmAutoTearBtn" title="只针对近 7 天新发布且未拆解的对标视频，自动转写并生成拆解报告">⚡ 自动拆解近 7 天新片</button>
           <button type="button" class="btn s" id="bmSyncAllBtn">🔄 更新全部对标</button>
         </div>`
       : '';
@@ -875,6 +877,24 @@
       const r = await PS.api('DELETE', `/api/benchmarks/accounts/${b.dataset.bmDel}`);
       PS.S.benchmarks = r.benchmarks;
       PS.pages.feed();
+    });
+
+    main.querySelector('#bmAutoTearBtn')?.addEventListener('click', async e => {
+      const btn = e.currentTarget;
+      btn.disabled = true; btn.textContent = '自动转写拆解中…';
+      try {
+        const r = await PS.api('POST', '/api/benchmarks/auto-teardown?days=7&limit=5', {});
+        PS.S.benchmarks = r.benchmarks;
+        if (!r.candidates) {
+          PS.toast('近 7 天新发布对标均已拆解完成（无新增待拆） ✓', 'good');
+        } else {
+          PS.toast(`已自动转写并拆解 ${r.processedCount}/${r.candidates} 条近 7 天新片 ✓`, r.processedCount ? 'good' : 'warn');
+        }
+        PS.pages.feed();
+      } catch (err) {
+        btn.disabled = false; btn.textContent = '⚡ 自动拆解近 7 天新片';
+        PS.toast(err.message || '自动拆解失败', 'warn');
+      }
     });
 
     main.querySelector('#bmSyncAllBtn')?.addEventListener('click', async e => {

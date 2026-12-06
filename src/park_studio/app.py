@@ -1468,7 +1468,7 @@ def create_app(db_file: Path | None = None, *, start_proactive: bool | None = No
         }
 
     @app.post("/api/benchmarks/sync-all")
-    async def api_sync_all_benchmarks(force: bool = True) -> dict[str, Any]:
+    async def api_sync_all_benchmarks(force: bool = True, autoTeardown: bool = False) -> dict[str, Any]:
         cfg = config.load_config()
         res = await benchmarks.sync_due_benchmark_accounts(
             conn,
@@ -1476,6 +1476,21 @@ def create_app(db_file: Path | None = None, *, start_proactive: bool | None = No
             min_interval_hours=0.0 if force else 20.0,
             force=force,
             allow_launch_chrome=True,
+        )
+        td_res = None
+        if autoTeardown:
+            td_res = benchmarks.auto_teardown_recent_benchmarks(conn, cfg=cfg, positioning_text=_positioning_text())
+        return {**res, "autoTeardown": td_res, "benchmarks": benchmarks.list_benchmarks(conn, cfg=cfg), "daemonLogs": _recent_logs()}
+
+    @app.post("/api/benchmarks/auto-teardown")
+    def api_auto_teardown_benchmarks(days: int = 7, limit: int = 5) -> dict[str, Any]:
+        cfg = config.load_config()
+        res = benchmarks.auto_teardown_recent_benchmarks(
+            conn,
+            cfg=cfg,
+            positioning_text=_positioning_text(),
+            lookback_days=max(1, min(30, int(days))),
+            max_per_run=max(1, min(10, int(limit))),
         )
         return {**res, "benchmarks": benchmarks.list_benchmarks(conn, cfg=cfg), "daemonLogs": _recent_logs()}
 

@@ -559,6 +559,71 @@ def _fetch_douyin_works_tikhub(url: str, api_key: str) -> list[dict[str, Any]]:
     return out
 
 
+def _douyin_published_from_url(url: str) -> str:
+    """抖音 64 位雪花 aweme_id 高 32 位即为精确 Unix 发布时间戳（误差 <1 分钟），绝不用采集当天日期冒充老视频/置顶视频发布时间。"""
+    m = re.search(r"/(?:video|note|slides)/(\d{15,20})", str(url or ""))
+    if not m:
+        return ""
+    try:
+        ts = int(m.group(1)) >> 32
+        if 1500000000 <= ts <= 2200000000:
+            return datetime.fromtimestamp(ts, tz=CN).strftime("%Y-%m-%d")
+    except Exception:
+        pass
+    return ""
+
+
+def _parse_douyin_dom_card(raw_text: str) -> tuple[str, int, bool]:
+    """清洗抖音主页卡片 DOM 文本：从开头提取真实点赞数和置顶标记，剥离 `置顶 35.9万 ` / `7938 ` 前缀，绝不把标题里的年份（如 2026）误当点赞。"""
+    s = re.sub(r"\s+", " ", (raw_text or "").strip())
+    is_top = False
+    if s.startswith("置顶"):
+        is_top = True
+        s = s[2:].strip()
+    likes = 0
+    m = re.match(r"^(\d+(?:\.\d+)?)\s*(万|w|k)?(?:\s+|$)", s, re.I)
+    if m:
+        val = float(m.group(1))
+        unit = (m.group(2) or "").lower()
+        likes = int(val * (10000 if unit in ("万", "w") else 1000 if unit == "k" else 1))
+        s = s[m.end():].strip()
+    return (s or raw_text.strip())[:120], likes, is_top
+
+
+def repair_douyin_benchmark_dates_and_titles(conn: sqlite3.Connection) -> dict[str, Any]:
+    """一次性回修历史 DOM 抓取写入的抖音条目：用 aweme_id 还原真实发布日、清洗开头点赞/置顶噪音，并按作者重算中位数倍数。"""
+    rows = conn.execute(
+        "SELECT id, author, title, url, published, likes FROM benchmark_items WHERE platform='douyin' AND url LIKE '%douyin.com/%'"
+    ).fetchall()
+    fixed = 0
+    touched_authors: set[str] = set()
+    for r in rows:
+        real_pub = _douyin_published_from_url(str(r["url"] or ""))
+        clean_title, lead_likes, _ = _parse_douyin_dom_card(str(r["title"] or ""))
+        new_pub = real_pub or str(r["published"] or "")
+        # 若原 title 开头带置顶或点赞数字，同步修正 title 与 likes
+        had_prefix = clean_title != str(r["title"] or "").strip()
+        new_likes = lead_likes if (had_prefix and lead_likes > 0) else int(r["likes"] or 0)
+        if new_pub != r["published"] or clean_title != r["title"] or new_likes != r["likes"]:
+            conn.execute(
+                "UPDATE benchmark_items SET published=?, title=?, likes=? WHERE id=?",
+                (new_pub, clean_title, new_likes, r["id"]),
+            )
+            fixed += 1
+            touched_authors.add(str(r["author"] or ""))
+    # 按作者重算真实中位数倍数
+    for au in touched_authors:
+        arows = conn.execute("SELECT id, likes FROM benchmark_items WHERE platform='douyin' AND author=?", (au,)).fetchall()
+        pos = [int(x["likes"]) for x in arows if int(x["likes"] or 0) > 0]
+        med = median(pos) if pos else 0
+        for x in arows:
+            lk = int(x["likes"] or 0)
+            mult = round(lk / med, 1) if (med > 0 and lk > 0) else 1.0
+            conn.execute("UPDATE benchmark_items SET multiple=? WHERE id=?", (mult, x["id"]))
+    conn.commit()
+    return {"ok": True, "fixed": fixed, "authorsRecalculated": len(touched_authors)}
+
+
 async def fetch_account_works_cdp(
     conn: sqlite3.Connection,
     acc_id: int,
@@ -617,7 +682,10 @@ async def fetch_account_works_cdp(
                         """(() => {
                           const out = [];
                           const seen = new Set();
-                          for (const a of document.querySelectorAll('a[href*="/video/"], a[href*="/watch?v="], a[href*="/explore/"]')) {
+                          const root = document.querySelector('[data-e2e="user-post-list"]')
+                            || document.querySelector('[data-e2e="scroll-list"]')
+                            || document;
+                          for (const a of root.querySelectorAll('a[href*="/video/"], a[href*="/watch?v="], a[href*="/explore/"]')) {
                             const href = (a.href || '').split('?')[0];
                             if (!href || seen.has(href)) continue;
                             const text = (a.innerText || a.getAttribute('title') || '').replace(/\\s+/g, ' ').trim();
@@ -630,13 +698,19 @@ async def fetch_account_works_cdp(
                         })()""",
                     )
                     for it in dom_items or []:
-                        nums = re.findall(r"(\d+(?:\.\d+)?)\s*(万|w|k)?", it["title"], re.I)
-                        likes = 0
-                        if nums:
-                            val = float(nums[-1][0])
-                            u = nums[-1][1].lower()
-                            likes = int(val * (10000 if u in ("万", "w") else 1000 if u == "k" else 1))
-                        scraped.append({"title": it["title"], "url": it["url"], "likes": likes, "published": datetime.now(CN).strftime("%Y-%m-%d")})
+                        if plat == "douyin":
+                            clean_title, likes, _ = _parse_douyin_dom_card(it["title"])
+                            pub_day = _douyin_published_from_url(it["url"]) or ""
+                        else:
+                            clean_title = it["title"]
+                            pub_day = ""
+                            nums = re.findall(r"(\d+(?:\.\d+)?)\s*(万|w|k)?", it["title"], re.I)
+                            likes = 0
+                            if nums:
+                                val = float(nums[-1][0])
+                                u = nums[-1][1].lower()
+                                likes = int(val * (10000 if u in ("万", "w") else 1000 if u == "k" else 1))
+                        scraped.append({"title": clean_title, "url": it["url"], "likes": likes, "published": pub_day})
 
             await client.with_tab(url, fn, wait_s=0.0)
 
@@ -646,9 +720,13 @@ async def fetch_account_works_cdp(
     viral_hits: list[dict[str, Any]] = []
     for it in scraped:
         mult = round(it["likes"] / med, 1) if med > 0 and it["likes"] > 0 else 1.0
-        exists = conn.execute("SELECT id FROM benchmark_items WHERE url=?", (it["url"],)).fetchone()
+        exists = conn.execute("SELECT id, published FROM benchmark_items WHERE url=?", (it["url"],)).fetchone()
         if exists:
-            conn.execute("UPDATE benchmark_items SET likes=?, multiple=? WHERE id=?", (it["likes"], mult, exists["id"]))
+            pub_val = it["published"] or str(exists["published"] or "")
+            conn.execute(
+                "UPDATE benchmark_items SET title=?, published=?, likes=?, multiple=? WHERE id=?",
+                (it["title"], pub_val, it["likes"], mult, exists["id"]),
+            )
         else:
             conn.execute(
                 """INSERT INTO benchmark_items(title, author, platform, url, published, likes, multiple, mainline, why_hit, body, created_at)
@@ -890,9 +968,10 @@ def ai_teardown_benchmark(
     mode: str = "",
     modules: list[str] | None = None,
     custom_prompt: str = "",
+    target_id: int | None = None,
     cfg: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
-    """调用本机 Coding Agent / API 生成 3 层可配置《爆款拆解报告》（支持 Dan Koe 7 角度）并持久化到 SQLite。"""
+    """调用本机 Coding Agent / API 生成 3 层可配置《爆款拆解报告》（支持 Dan Koe 7 角度）并持久化到 SQLite（已有同 URL 条目原地更新，保留真实发布日与点赞倍数）。"""
     cfg = cfg or config.load_config()
     eff_mode = (mode or str(cfg.get("teardownMode") or "standard")).strip().lower()
     if eff_mode not in ("lite", "standard", "deep", "custom"):
@@ -929,13 +1008,32 @@ def ai_teardown_benchmark(
         why_hit = ""
         body = res["text"]
 
+    clean_transcript = (transcript or "").strip()
+    if clean_transcript and "## 原视频逐字稿" not in body:
+        body = (body + f"\n\n## 原视频逐字稿\n{clean_transcript[:5500]}").strip()
+
     ts = db.now_iso()
-    cur = conn.execute(
-        """INSERT INTO benchmark_items(title, author, platform, url, published, likes, multiple, mainline, why_hit, body, created_at)
-           VALUES (?,?,?,?,?,?,0,?,?,?,?)""",
-        (title.strip(), author.strip() or "AI 拆解", "douyin", url.strip(), datetime.now(CN).strftime("%Y-%m-%d"), 0, mainline, str(why_hit), body, ts),
-    )
-    rid = cur.lastrowid
+    clean_url = url.strip()
+    existing_id = target_id
+    if existing_id is None and clean_url:
+        ex = conn.execute("SELECT id FROM benchmark_items WHERE url=?", (clean_url,)).fetchone()
+        if ex:
+            existing_id = int(ex["id"])
+
+    if existing_id is not None:
+        conn.execute(
+            "UPDATE benchmark_items SET mainline=?, why_hit=?, body=? WHERE id=?",
+            (mainline, str(why_hit), body, existing_id),
+        )
+        rid = existing_id
+    else:
+        pub_day = _douyin_published_from_url(clean_url) or datetime.now(CN).strftime("%Y-%m-%d")
+        cur = conn.execute(
+            """INSERT INTO benchmark_items(title, author, platform, url, published, likes, multiple, mainline, why_hit, body, created_at)
+               VALUES (?,?,?,?,?,?,0,?,?,?,?)""",
+            (title.strip(), author.strip() or "AI 拆解", "douyin", clean_url, pub_day, 0, mainline, str(why_hit), body, ts),
+        )
+        rid = cur.lastrowid
     conn.execute(
         "INSERT OR REPLACE INTO kv(k, v) VALUES (?, ?)",
         (f"bm_report:{rid}", json.dumps(structured, ensure_ascii=False)),
@@ -952,6 +1050,76 @@ def ai_teardown_benchmark(
         "structured": structured,
         "backend": res["backend"],
         "model": res["model"],
+    }
+
+
+def auto_teardown_recent_benchmarks(
+    conn: sqlite3.Connection,
+    *,
+    cfg: dict[str, Any] | None = None,
+    positioning_text: str = "",
+    lookback_days: int | None = None,
+    max_per_run: int | None = None,
+) -> dict[str, Any]:
+    """每日增量全自动管线：只针对近 N 天内真正新发布且尚未拆解的对标视频，自动拉字幕/转写 → AI 拆解入库（跳过历史老片，控制成本）。"""
+    cfg = cfg or config.load_config()
+    days_win = int(lookback_days if lookback_days is not None else (cfg.get("benchmarkAutoTeardownDays") or 7))
+    cap = int(max_per_run if max_per_run is not None else (cfg.get("benchmarkAutoTeardownMaxPerDay") or 5))
+    cutoff = (datetime.now(CN) - timedelta(days=max(1, days_win))).strftime("%Y-%m-%d")
+
+    candidates = conn.execute(
+        """SELECT id, title, author, platform, url, published, likes, multiple
+           FROM benchmark_items
+           WHERE published >= ? AND (mainline IS NULL OR mainline = '') AND url != ''
+           ORDER BY published DESC, multiple DESC, likes DESC
+           LIMIT ?""",
+        (cutoff, max(1, cap)),
+    ).fetchall()
+
+    processed: list[dict[str, Any]] = []
+    errors: list[str] = []
+    for r in candidates:
+        rid = int(r["id"])
+        url = str(r["url"] or "").strip()
+        title = str(r["title"] or "").strip()
+        author = str(r["author"] or "").strip()
+        transcript = ""
+        transcribed = False
+        try:
+            fetched = fetch_url_transcript(url, cfg=cfg)
+            transcript = str(fetched.get("transcript") or "").strip()
+            transcribed = bool(transcript)
+        except Exception:
+            transcript = ""
+        try:
+            td = ai_teardown_benchmark(
+                conn,
+                title=title,
+                author=author,
+                url=url,
+                transcript=transcript,
+                positioning_text=positioning_text,
+                target_id=rid,
+                cfg=cfg,
+            )
+            processed.append({
+                "id": td["id"],
+                "title": title,
+                "author": author,
+                "published": str(r["published"] or ""),
+                "multiple": round(float(r["multiple"] or 0), 1),
+                "transcribed": transcribed,
+                "mainline": td.get("mainline") or "",
+            })
+        except Exception as exc:
+            errors.append(f"{author}/{title[:18]}: {str(exc)[:90]}")
+    return {
+        "ok": True,
+        "cutoff": cutoff,
+        "candidates": len(candidates),
+        "processedCount": len(processed),
+        "processed": processed,
+        "errors": errors,
     }
 
 

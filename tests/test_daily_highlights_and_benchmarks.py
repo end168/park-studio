@@ -157,3 +157,59 @@ def test_benchmark_latest_default_sort_onboarding_and_daily_sync(tmp_path: Path,
     r_fresh = asyncio.run(benchmarks.sync_due_benchmark_accounts(conn, cfg={"tikhubOptionalKey": "tk_demo"}, allow_launch_chrome=False))
     assert r_fresh.get("skippedReason") == "all_fresh"
     conn.close()
+
+
+def test_douyin_real_publish_date_dom_cleaning_and_incremental_auto_teardown(tmp_path: Path, monkeypatch) -> None:
+    # 1. 抖音雪花 ID 还原真实发布日 & 清洗置顶/点赞前缀（绝不把标题里的年份 2026 当成点赞数）
+    assert benchmarks._douyin_published_from_url("https://www.douyin.com/video/7612227309759646986") == "2026-03-01"
+    t1, lk1, top1 = benchmarks._parse_douyin_dom_card("置顶 35.9万 Codex零基础使用教程他来了！")
+    assert t1 == "Codex零基础使用教程他来了！" and lk1 == 359000 and top1 is True
+    t2, lk2, top2 = benchmarks._parse_douyin_dom_card("7938 2026全网最全自媒体爆款变现指南")
+    assert t2 == "2026全网最全自媒体爆款变现指南" and lk2 == 7938 and top2 is False
+
+    # 2. 每日增量自动拆解：只拆近 7 天新发未拆视频，跳过老视频，且原地更新保留真实发布日与点赞
+    monkeypatch.setenv("PARK_STUDIO_DATA", str(tmp_path / "data"))
+    config.save_config({"obsidianPath": str(tmp_path / "empty")})
+    conn = db.connect(tmp_path / "data" / "studio.db")
+    db.init_db(conn)
+    ts = db.now_iso()
+    today_s = benchmarks.datetime.now(benchmarks.CN).strftime("%Y-%m-%d")
+    conn.execute(
+        """INSERT INTO benchmark_items(title, author, platform, url, published, likes, multiple, mainline, why_hit, body, created_at)
+           VALUES ('半年前置顶老视频', '知雪', 'douyin', 'https://www.douyin.com/video/7612227309759646986', '2026-03-01', 359000, 12.0, '', '', '', ?),
+                  ('今天刚发的新对标', 'dontbesilent', 'douyin', 'https://www.douyin.com/video/7712227309759646986', ?, 8800, 4.2, '', '', '', ?)""",
+        (ts, today_s, ts),
+    )
+    conn.commit()
+
+    monkeypatch.setattr(
+        benchmarks,
+        "fetch_url_transcript",
+        lambda url, cfg=None: {"title": "今天刚发的新对标", "author": "dontbesilent", "url": url, "transcript": "这是完整转写逐字稿示例。"},
+    )
+    from park_studio import ai as ai_mod
+    monkeypatch.setattr(
+        ai_mod,
+        "run_prompt",
+        lambda prompt, cfg=None: {
+            "text": '{"mainline":"测试主线结论","why_hit":["反差强"],"hooks":["开头1"],"my_angle":"结合我方切入"}',
+            "backend": "mock",
+            "model": "mock-1",
+        },
+    )
+
+    res = benchmarks.auto_teardown_recent_benchmarks(conn, lookback_days=7, max_per_run=5)
+    assert res["candidates"] == 1
+    assert res["processedCount"] == 1
+    assert res["processed"][0]["title"] == "今天刚发的新对标"
+    assert res["processed"][0]["transcribed"] is True
+
+    # 验证原地更新：总条数仍是 2（没插重复行），且保留了真实点赞 8800、倍数 4.2 与逐字稿
+    assert conn.execute("SELECT COUNT(*) FROM benchmark_items").fetchone()[0] == 2
+    row_new = conn.execute("SELECT published, likes, multiple, mainline, body FROM benchmark_items WHERE title='今天刚发的新对标'").fetchone()
+    assert row_new["published"] == today_s and row_new["likes"] == 8800 and row_new["multiple"] == 4.2
+    assert row_new["mainline"] == "测试主线结论" and "这是完整转写逐字稿示例" in row_new["body"]
+    # 老视频保持未自动拆解
+    row_old = conn.execute("SELECT mainline FROM benchmark_items WHERE title='半年前置顶老视频'").fetchone()
+    assert row_old["mainline"] == ""
+    conn.close()

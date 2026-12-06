@@ -138,6 +138,7 @@
     ['/api/ops/comments/open-creator', '正在专用 Chrome 打开抖音评论管理…'],
     ['/api/ops/comments/reclassify', '正在重新归类评论商机…'],
     ['/api/ops/comments', '正在处理评论数据…'],
+    ['/api/benchmarks/auto-teardown', '正在自动转写并拆解近 7 天对标新片…'],
     ['/api/benchmarks/sync-all', '正在全量抓取对标最新作品…'],
     ['/api/benchmarks/accounts/resolve', '正在识别博主主页与作者信息…'],
     ['/api/benchmarks/teardown', 'AI 正在拆解对标视频…'],

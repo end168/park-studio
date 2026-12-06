@@ -35,6 +35,9 @@ DEFAULT_CONFIG: dict[str, Any] = {
     "teardownMode": "standard",     # lite | standard | deep | custom
     "teardownModules": ["mainline", "opening", "segments", "angles7"],
     "teardownCustomPrompt": "",
+    "benchmarkAutoTeardown": True,  # 每日同步抓到近 7 天新对标视频后自动转写并拆解（历史老片不批量拆）
+    "benchmarkAutoTeardownDays": 7,
+    "benchmarkAutoTeardownMaxPerDay": 5,
     "onboardingDone": False,
     "weeklyVideoGoal": 3,           # 每周目标发布条数 KPI
     "reach30dGoal": 1000000,        # 30 天目标触达人数（全平台播放量）
