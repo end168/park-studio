@@ -322,7 +322,7 @@ def ai_plan_shots(
     cfg: dict[str, Any] | None = None,
     positioning_text: str = "",
 ) -> dict[str, Any]:
-    """调用「独立剪辑 Agent」从真实逐字稿里挑 1–3 句原话 Hook，并规划时间轴动效镜头表（Spec Table）。"""
+    """调用「独立剪辑 Agent」从全片真实逐字稿里挑高能开头 Hook（避开前 30 秒原开场白）、标明显卡壳废段，并规划时间轴动效镜头表。"""
     cfg = cfg or config.load_config()
     lines = plan_data.get("lines") or []
     drop_set = set(plan_data.get("drop") or [])
@@ -337,25 +337,54 @@ def ai_plan_shots(
     style_hints = "、".join(m["name"] for m in mot_list[:12]) or "居中大字弹出、焦糖橙数据高亮卡、左右对比转场、录屏特写放大"
 
     target_n = {"低": "3-5", "中": "5-8", "高": "8-12"}.get(density, "5-8")
-    transcript_block = "\n".join(f"[{ln['i']}] ({ln['ts']}) {ln['text']}" for ln in kept[:120])
+    # 覆盖全片最多 600 句（20–30 分钟长视频不再被 [:120] 截断后半段王炸 Hook）
+    transcript_block = "\n".join(f"[{ln['i']}] ({ln['ts']}) {ln['text']}" for ln in kept[:600])
+    total_dur = max((float(ln.get("end") or ln.get("start") or 0.0) for ln in kept), default=0.0)
+    skip_opening_s = 30.0 if total_dur >= 60.0 else 0.0
 
     prompt = (
         f"{positioning_text}\n\n"
         f"你是一位顶级口播短视频导演与动效剪辑师。视频标题：《{title}》。\n"
         f"可选视觉动效风格参考：{style_hints}\n"
         f"动效密度要求：{density}（请规划 {target_n} 个关键视觉镜头卡）。\n\n"
-        f"下面是带编号和时间戳的真实口播逐字稿：\n{transcript_block}\n\n"
-        "严格只返回一个 JSON 对象，包含两个字段：\n"
-        '1. "hooks": 从上面挑出 1 到 3 个最抓人的原话句子编号数组（整数，例如 [4, 11]，必须是正文里最能让人停下来的金句，绝不编造新句子）。\n'
-        '2. "shots": 数组，每个元素格式为 {"id": 1, "line_idx": 对应起始句子编号(整数), "ts": "MM:SS–MM:SS", "style": "动效风格名", "preview": "画面要弹出的核心短字(<=18字)", "reason": "为什么这里要加动效(<=40字)"}。'
+        f"下面是带编号和时间戳的全片真实口播逐字稿：\n{transcript_block}\n\n"
+        "严格只返回一个 JSON 对象，包含三个字段：\n"
+        '1. "hooks": 从中后段挑出 1 段最抓人的原话句子编号数组（整数，支持连续多句短片段如 [199,200,201,202,203,204]，总时长建议 4–14 秒，绝不超过 20 秒）。'
+        + (f"严禁挑选前 {int(skip_opening_s)} 秒的开场寒暄句当 Hook，否则会与正片开头重复播放！" if skip_opening_s > 0 else "")
+        + " 必须是正文里最有反差、痛点或硬数字的金句，绝不编造新句子。\n"
+        '2. "extra_cuts": 可选数组，列出正文中明显的卡壳、找页面自言自语、测试界面小翻车或中英文重复句的编号（整数数组，如 [4, 20, 21]；不确定就返回 []）。\n'
+        '3. "shots": 数组，每个元素格式为 {"id": 1, "line_idx": 对应起始句子编号(整数), "ts": "MM:SS–MM:SS", "style": "动效风格名", "preview": "画面要弹出的核心短字(<=18字)", "reason": "为什么这里要加动效(<=40字)"}。'
     )
     res = ai.run_cut_prompt(prompt, cfg=cfg, timeout=120)
     parsed = ai.extract_json_block(res["text"])
     if not isinstance(parsed, dict):
         raise CutError("剪辑 Agent 返回格式无法解析为镜头表 JSON，请重试")
 
-    valid_ids = {int(ln["i"]) for ln in kept}
-    hooks = [int(x) for x in (parsed.get("hooks") or []) if isinstance(x, (int, float)) and int(x) in valid_ids][:3]
+    by_idx = {int(ln["i"]): ln for ln in kept}
+    valid_ids = set(by_idx.keys())
+    raw_hooks = [int(x) for x in (parsed.get("hooks") or []) if isinstance(x, (int, float)) and int(x) in valid_ids]
+    # 过滤前 30 秒开场句（当非开场句存在时），并按时长 ≤ MAX_HOOK_TOTAL_S & 句数 ≤ MAX_HOOKS 保护
+    if skip_opening_s > 0:
+        non_opening = [i for i in raw_hooks if float(by_idx[i].get("start") or 0.0) >= skip_opening_s]
+        if non_opening:
+            raw_hooks = non_opening
+    hooks: list[int] = []
+    acc_s = 0.0
+    for hid in raw_hooks:
+        if hid in hooks or len(hooks) >= videocut.MAX_HOOKS:
+            break
+        ln = by_idx[hid]
+        dur = max(0.2, float(ln.get("end") or 0.0) - float(ln.get("start") or 0.0))
+        if acc_s + dur > videocut.MAX_HOOK_TOTAL_S and hooks:
+            break
+        hooks.append(hid)
+        acc_s += dur
+
+    extra_cuts = [
+        int(x) for x in (parsed.get("extra_cuts") or [])
+        if isinstance(x, (int, float)) and int(x) in valid_ids and int(x) not in set(hooks)
+    ][:24]
+
     raw_shots = parsed.get("shots") if isinstance(parsed.get("shots"), list) else []
     shots: list[dict[str, Any]] = []
     for idx, s in enumerate(raw_shots[:14], start=1):
@@ -371,7 +400,73 @@ def ai_plan_shots(
         })
     if not shots:
         raise CutError("剪辑 Agent 未产出镜头条目，请重试")
-    return {"hooks": hooks, "shots": shots, "backend": res["backend"], "model": res["model"]}
+    return {"hooks": hooks, "extraCuts": extra_cuts, "shots": shots, "backend": res["backend"], "model": res["model"]}
+
+
+def proofread_transcript_typos(
+    plan_data: dict[str, Any],
+    *,
+    title: str = "",
+    glossary: list[str] | None = None,
+    cfg: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """烧字幕前的轻量 AI 错别字校对：只修正 ASR 同音错字与专有名词大小写，严禁改写口播原意或增删句子。"""
+    cfg = cfg or config.load_config()
+    lines = plan_data.get("lines") or []
+    sents = plan_data.get("sentences") or []
+    if not lines:
+        raise CutError("请先完成本地转写，再执行字幕错别字校对")
+
+    gloss_str = "、".join(glossary[:30]) if glossary else "Park Studio、GitHub、Agent、MCP、SaaS、AI、Obsidian、Chrome、Cookie、Token、中控大屏"
+    fixes: dict[int, str] = {}
+    batch_size = 90
+    last_meta = {"backend": "", "model": ""}
+
+    for start in range(0, len(lines), batch_size):
+        chunk = lines[start:start + batch_size]
+        block = "\n".join(f"[{ln['i']}] {ln['text']}" for ln in chunk)
+        prompt = (
+            f"你是严谨的中文语音字幕校对员。视频标题：《{title}》。\n"
+            f"常见专有名词词表：{gloss_str}\n\n"
+            "请检查下面语音识别出来的口播句子，**只修正明显的同音错别字和专有名词拼写**（如「中空大屏→中控大屏」「Github连接→GitHub链接」）：\n"
+            "- 严禁改写说话人的用词、语序或润色文风；\n"
+            "- 没有错别字的句子不要输出；\n"
+            "- 严格只返回一个 JSON 对象：{\"fixes\": [{\"i\": 句子编号整数, \"text\": \"修正后的整句\"}]}。\n\n"
+            f"{block}"
+        )
+        res = ai.run_cut_prompt(prompt, cfg=cfg, timeout=90)
+        last_meta = {"backend": res["backend"], "model": res["model"]}
+        parsed = ai.extract_json_block(res["text"])
+        if not isinstance(parsed, dict):
+            continue
+        valid_chunk = {int(ln["i"]): str(ln["text"]) for ln in chunk}
+        for item in (parsed.get("fixes") or []):
+            if not isinstance(item, dict):
+                continue
+            try:
+                idx = int(item["i"])
+            except (KeyError, TypeError, ValueError):
+                continue
+            new_txt = str(item.get("text") or "").strip()
+            old_txt = valid_chunk.get(idx, "")
+            # 守卫：防模型乱改写（长度变化不能超过 30%）
+            if old_txt and new_txt and new_txt != old_txt and abs(len(new_txt) - len(old_txt)) <= max(4, int(len(old_txt) * 0.30)):
+                fixes[idx] = new_txt
+
+    if fixes:
+        for ln in lines:
+            if ln["i"] in fixes:
+                ln["text"] = fixes[ln["i"]]
+        for s in sents:
+            if s["id"] in fixes:
+                s["text"] = fixes[s["id"]]
+                # 同步清理逐词时间里被改字的错字（保守：当词数不同时退回按字均匀分布以免错字残留）
+                if s.get("words"):
+                    old_joined = "".join(str(w.get("text") or "") + str(w.get("punct") or "") for w in s["words"]).strip()
+                    if old_joined != fixes[s["id"]]:
+                        s["words"] = []
+
+    return {"fixedCount": len(fixes), "fixes": fixes, "lines": lines, "sentences": sents, **last_meta}
 
 
 def render_rough_cut(
@@ -383,9 +478,10 @@ def render_rough_cut(
     hooks: list[int],
     pause_s: float = videocut.PAUSE_S,
     burn_subs: bool = True,
+    aspect: str = "keep",
     log: Callable[[str], None] | None = None,
 ) -> dict[str, Any]:
-    """一键粗剪渲染：两遍 -16 LUFS 响度统一 + 可选 ASS 字幕烧录 + faststart MP4。"""
+    """一键粗剪渲染：两遍 -16 LUFS 响度统一 + 可选 ASS 字幕烧录 + 可选 16:9 适配 + faststart MP4。"""
     ff = _which("ffmpeg")
     if not ff:
         raise CutError("本机未安装 ffmpeg")
@@ -398,7 +494,8 @@ def render_rough_cut(
     except videocut.PlanError as exc:
         raise CutError(str(exc)) from exc
 
-    w, h = videocut.out_size(info["width"], info["height"])
+    pad_16x9 = (aspect == "16x9") and (info["width"] > info["height"])
+    w, h = (1920, 1080) if pad_16x9 else videocut.out_size(info["width"], info["height"])
     fps = 25 if 24.5 <= info["fps"] <= 25.5 else 24 if 23 <= info["fps"] < 24.5 else 30
     by_id = {s["id"]: s for s in sents}
     font_name = detect_font() or "PingFang SC"
@@ -426,14 +523,14 @@ def render_rough_cut(
         files: list[Path] = []
         for k, part in enumerate(parts):
             label = "前置 Hook" if part.kind == "hook" else "正文主片"
-            _log(f"第 2/3 步：渲染分段 {k + 1}/{len(parts)}（{label} · {part.dur:.1f}s{' · 烧字幕' if burn_subs else ''}）…")
+            _log(f"第 2/3 步：渲染分段 {k + 1}/{len(parts)}（{label} · {part.dur:.1f}s{' · 烧字幕' if burn_subs else ''}{' · 16:9' if pad_16x9 else ''}）…")
             ass_arg = None
             if burn_subs:
                 ass = work / f"cap{k}.ass"
                 ass.write_text(videocut.build_ass(videocut.cues_for_part(part, by_id, w, h), w, h, font_name), encoding="utf-8")
                 ass_arg = str(ass)
             (work / f"graph{k}.txt").write_text(
-                videocut.graph(part.spans, w=w, h=h, fps=fps, ass_path=ass_arg, loudnorm=ln),
+                videocut.graph(part.spans, w=w, h=h, fps=fps, ass_path=ass_arg, loudnorm=ln, pad_16x9=pad_16x9),
                 encoding="utf-8",
             )
             dst = work / f"part{k}.mp4"

@@ -145,9 +145,19 @@
           <span class="pill ${pf.video?.exists ? (pf.video.faststart ? 'good' : 'wait') : ''}">${pf.video?.exists ? PS.esc(pf.video.note) : '未绑定视频'}</span>
           <span class="pill ${pf.cover_v ? 'good' : ''}">竖封面 ${pf.cover_v ? '✓' : '–'}</span>
           <span class="pill ${pf.cover_h ? 'good' : ''}">横/16:9 封面 ${pf.cover_h ? '✓' : '–'}</span>
+          ${ep.publishJson?.copy_txt_path ? '<span class="pill good">文案.txt ✓</span>' : ''}
+          ${(ep.videoPath || ep.publishJson?.folder) ? '<button class="btn s" id="pkOpenFolderBtn" title="在访达中打开 final/上传 文件夹，方便手动拖拽上传">📂 打开上传文件夹</button>' : ''}
           ${!(ep.archived || ep.publishJson?.archived) ? '<button class="btn s" id="pkArchiveBtn" title="已发完或不再推进，从发布队列移入复盘">✓ 已发完 · 移入复盘</button>' : ''}
           ${showArchivedPub ? '<button class="btn ghost s" id="togArchivedPack">隐藏已归档</button>' : ''}
         </div>
+        ${ep.videoPath && (ep.videoPath.includes('/') || ep.videoPath.startsWith('~')) ? `
+          <details class="sub" style="margin-top:2px">
+            <summary style="cursor:pointer;font-weight:600">▶ 试看本期成片视频（检查开头 Hook 与烧录字幕）</summary>
+            <div style="margin-top:8px;border-radius:10px;overflow:hidden;background:#0D0E10">
+              <video controls preload="metadata" style="width:100%;max-height:360px;display:block" src="/api/media/stream?path=${encodeURIComponent(ep.videoPath)}&t=${Date.now()}"></video>
+            </div>
+          </details>
+        ` : ''}
         <details class="sub">
           <summary>高级：手动覆盖成片路径或排期时间</summary>
           <div class="stack" style="margin-top:10px">
@@ -200,7 +210,7 @@
             <span class="sub" style="font-size:12px">自动保存到 <code>final/上传/</code>，不用跳去 Canva / PS</span>
             <span class="grow"></span>
             <button class="btn s" id="genCoverLocalBtn">⚡ 1 秒本地抽帧出 3 张封面</button>
-            <button class="btn primary s" id="genCoverAgentBtn">${PS.icon('spark', 'sm')}让剪辑 Agent 精做封面</button>
+            <button class="btn primary s" id="genCoverAgentBtn" title="优先用 Vision 人脸打分挑帧 + Codex image_gen 出棚拍级 3:4 / 4:3 并自动垫出 16:9">${PS.icon('spark', 'sm')}棚拍级精做封面（Vision + image_gen）</button>
           </div>
           <div class="sys-2col">
             <input type="text" id="covHeadlineIn" value="${PS.esc(ep.publishJson?.cover_headline || ep.publishJson?.title || ep.title || '')}" placeholder="封面主标题（大字，建议 12–24 字）">
@@ -209,12 +219,12 @@
           ${(ep.coverVPath || ep.coverHPath || ep.publishJson?.cover_169_path) ? `
             <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(200px,1fr));gap:10px;margin-top:4px">
               ${[
-                ['9:16 竖封面（抖音/视频号）', ep.coverVPath || ep.publishJson?.cover_v_path],
+                ['3:4 竖封面（抖音/视频号）', ep.publishJson?.cover_v_path || ep.coverVPath],
                 ['4:3 横封面（小红书/抖音）', ep.publishJson?.cover_h_path || ep.coverHPath],
                 ['16:9 封面（B站/YouTube）', ep.publishJson?.cover_169_path || ep.coverHPath],
               ].filter(([, p]) => !!p).map(([label, p]) => `<div class="card stack tight" style="padding:8px;background:var(--sunk);border:0">
                 <span class="sub" style="font-size:11px;font-weight:600">${label}</span>
-                <img src="/api/media/stream?path=${encodeURIComponent(p)}&t=${Date.now()}" alt="${label}" style="width:100%;max-height:160px;object-fit:cover;border-radius:7px;background:#111" onerror="this.style.display='none'">
+                <img src="/api/media/stream?path=${encodeURIComponent(p)}&t=${Date.now()}" alt="${label}" style="width:100%;height:175px;object-fit:contain;border-radius:7px;background:#111" onerror="this.style.display='none'">
               </div>`).join('')}
             </div>
           ` : ''}
@@ -257,6 +267,8 @@
                   <button type="button" class="pill ${curLang === 'en' ? 'accent' : 'info'}" data-tog-lang="${pid}" title="点击切换该平台语言：ZH / EN / 双语" style="font-size:10.5px;padding:1px 6px;border:0;cursor:pointer">${langLabel}</button>
                   <button type="button" class="pill" data-tog-fmt="${pid}" title="点击切换该平台载体：视频 / 图文 / 纯文字（选图文或纯文字时绝不上传中文口播视频）" style="font-size:10.5px;padding:1px 6px;border:0;cursor:pointer">${fmtLabel}</button>
                   <span class="grow"></span>
+                  <button type="button" class="btn ghost s" data-copy-plat="${pid}" title="一键复制该平台标题、正文与话题" style="padding:2px 7px;font-size:11px">复制</button>
+                  <button type="button" class="btn ghost s" data-edit-plat="${pid}" title="直接修改该平台标题、正文与话题并同步落盘 文案.txt" style="padding:2px 7px;font-size:11px">编辑</button>
                   ${pCopy ? '<span class="pill good" style="font-size:10px;padding:1px 5px">已适配</span>' : '<span class="sub" style="font-size:10.5px">原稿</span>'}
                 </div>
                 <div style="font-size:12.5px;font-weight:600;line-height:1.4">${PS.esc(pCopy?.title || ep.publishJson?.title || ep.title || '')}</div>
@@ -309,6 +321,66 @@
       PS.pages['pub-pack']();
     });
     main.querySelector('#pkArchiveBtn')?.addEventListener('click', () => archivePubEpisode(ep, 'done', () => PS.pages['pub-pack']()));
+    main.querySelector('#pkOpenFolderBtn')?.addEventListener('click', async () => {
+      const target = ep.videoPath || ep.publishJson?.folder || '';
+      if (!target) return;
+      try {
+        await PS.api('POST', '/api/system/open-folder', { path: target });
+        PS.toast('已在系统文件夹中打开 final/上传/ ✓', 'good');
+      } catch (err) {
+        PS.toast(err.message || '打开文件夹失败', 'warn');
+      }
+    });
+    main.querySelectorAll('[data-copy-plat]').forEach(b => b.onclick = () => {
+      const pid = b.dataset.copyPlat;
+      const pCopy = (ep.publishJson?.platforms || {})[pid] || {};
+      const t = pCopy.title || ep.publishJson?.title || ep.title || '';
+      const d = pCopy.description || ep.publishJson?.description || '';
+      const tags = (pCopy.tags || []).map(x => `#${String(x).replace(/^#/, '')}`).join(' ');
+      const full = [t, d, tags].filter(Boolean).join('\n\n');
+      navigator.clipboard?.writeText(full);
+      PS.toast(`已复制 ${PS.PLATFORMS[pid]?.name || pid} 标题、正文与话题 ✓`, 'good');
+    });
+    main.querySelectorAll('[data-edit-plat]').forEach(b => b.onclick = () => {
+      const pid = b.dataset.editPlat;
+      const pName = PS.PLATFORMS[pid]?.name || pid;
+      const pCopy = (ep.publishJson?.platforms || {})[pid] || {};
+      const curTitle = pCopy.title || ep.publishJson?.title || ep.title || '';
+      const curDesc = pCopy.description || ep.publishJson?.description || '';
+      const curTags = (pCopy.tags || []).map(x => `#${String(x).replace(/^#/, '')}`).join(' ');
+      PS.modal({
+        title: `编辑 ${pName} 发布文案（保存后自动同步 文案.txt）`,
+        wide: true,
+        body: `<div class="stack">
+          <div><label class="sub" style="display:block;margin-bottom:4px">标题</label><input type="text" id="edPlatTitle" value="${PS.esc(curTitle)}"></div>
+          <div><label class="sub" style="display:block;margin-bottom:4px">正文 / 简介</label><textarea id="edPlatDesc" rows="5">${PS.esc(curDesc)}</textarea></div>
+          <div><label class="sub" style="display:block;margin-bottom:4px">话题标签（空格或逗号分隔，带不带 # 均可）</label><input type="text" id="edPlatTags" class="mono" value="${PS.esc(curTags)}" placeholder="#AI工作台 #一人公司 #开源项目"></div>
+          <label class="row" style="gap:6px;cursor:pointer;font-size:12.5px"><input type="checkbox" id="edSaveDefTags"> 将这组话题保存为「${PS.esc(pName)}」默认固定话题（下期自动带出）</label>
+        </div>`,
+        foot: `<button class="btn" data-close>取消</button><button class="btn primary" id="edPlatSave">保存并同步 文案.txt</button>`,
+        onOpen(mb, close) {
+          mb.querySelector('#edPlatSave').onclick = async () => {
+            const rawTags = mb.querySelector('#edPlatTags').value.trim();
+            const tagsArr = rawTags ? rawTags.split(/[\s,，]+/).map(x => x.replace(/^#/, '').trim()).filter(Boolean) : [];
+            try {
+              const res = await PS.api('PATCH', `/api/publish/${ep.id}/platform-copy`, {
+                platform: pid,
+                title: mb.querySelector('#edPlatTitle').value.trim(),
+                description: mb.querySelector('#edPlatDesc').value.trim(),
+                tags: tagsArr,
+                save_default_tags: !!mb.querySelector('#edSaveDefTags').checked,
+              });
+              applyPubRes(res);
+              close();
+              PS.toast(`${pName} 文案已保存并落盘 文案.txt ✓`, 'good');
+              PS.pages['pub-pack']();
+            } catch (err) {
+              PS.toast(err.message || '保存失败', 'warn');
+            }
+          };
+        },
+      });
+    });
     if (main.querySelector('#pkSel')) main.querySelector('#pkSel').onchange = e => { curPubEpId = +e.target.value; PS.pages['pub-pack'](); };
     main.querySelector('#pickPkVideoBtn')?.addEventListener('click', async () => {
       const p = await PS.pickNativePath({ mode: 'file', exts: ['mp4', 'mov', 'mkv'] });
@@ -495,8 +567,9 @@
         </div>
         <div class="acts" style="flex-wrap:wrap;gap:8px">
           <select id="cfSel" style="width:230px">${list.map(e => `<option value="${e.id}" ${e.id === ep.id ? 'selected' : ''}>EP${e.episode} · ${PS.esc(e.nick)}${(e.archived || e.publishJson?.archived) ? ' (已归档)' : ''}</option>`).join('')}</select>
+          <button class="btn s" id="cfCheckLoggedBtn" title="只勾选当前已登录的平台">只选已登录</button>
           <button class="btn" id="cfLocalizeBtn">${PS.icon('spark', 'sm')}分平台适配文案（中→英）</button>
-          <button class="btn primary" id="fillAll">${PS.icon('chrome', 'sm')}分批启动 Chrome 填表</button>
+          <button class="btn primary" id="fillAll">${PS.icon('chrome', 'sm')}分批填表已勾选平台</button>
           ${!(ep.archived || ep.publishJson?.archived) ? '<button class="btn good" id="cfArchiveBtn" title="本条视频已发完，移出发布待办并进入复盘">✓ 已发完 · 移入复盘</button>' : '<button class="btn ghost s" id="togArchivedCf">隐藏已归档</button>'}
         </div>
       </div>
@@ -506,6 +579,9 @@
           const p = PS.PLATFORMS[pid];
           const t = ep.tasks[pid] || { state: 'planned', detail: '等待开跑' };
           const sm = STATE_META[t.state] || STATE_META.planned;
+          const platState = (PS.S.platforms || {})[pid] || {};
+          const isLogged = platState.loggedIn !== false;
+          const defaultChecked = isLogged && ['planned', 'failed'].includes(t.state);
           let btn = '';
           if (t.state === 'planned') {
             btn = `<button class="btn primary s" data-fill="${pid}">填这一家</button>`;
@@ -532,8 +608,10 @@
 
           return `<div class="pub-card ${t.state}">
             <div class="row">
+              <input type="checkbox" data-pick-plat="${pid}" ${defaultChecked ? 'checked' : ''} title="勾选加入批量填表队列" style="width:15px;height:15px;cursor:pointer;flex:none">
               ${PS.plogo(pid, 22)}<b>${p.name}</b>
               <span class="pill" style="font-size:10px;padding:1px 6px">${stratTag}</span>
+              ${!isLogged ? '<span class="pill warn" style="font-size:10px;padding:1px 5px">未登录</span>' : ''}
               <span class="grow"></span>
               <span class="pill ${sm.cls}">${sm.label}</span>
             </div>
@@ -580,10 +658,20 @@
       }
     }
 
+    main.querySelector('#cfCheckLoggedBtn')?.addEventListener('click', () => {
+      main.querySelectorAll('[data-pick-plat]').forEach(cb => {
+        const pid = cb.dataset.pickPlat;
+        const isLogged = ((PS.S.platforms || {})[pid] || {}).loggedIn !== false;
+        const st = ep.tasks[pid]?.state || 'planned';
+        cb.checked = isLogged && ['planned', 'failed'].includes(st);
+      });
+      PS.toast('已按登录状态刷新勾选队列 ✓', 'good');
+    });
     main.querySelectorAll('[data-fill]').forEach(b => b.onclick = e => fillOne(b.dataset.fill, e.currentTarget));
     main.querySelector('#fillAll').onclick = async e => {
-      const todo = active.filter(pid => ['planned', 'failed'].includes(ep.tasks[pid]?.state || 'planned'));
-      if (!todo.length) return PS.toast('当前没有待开跑的平台');
+      const picked = [...main.querySelectorAll('[data-pick-plat]:checked')].map(cb => cb.dataset.pickPlat);
+      const todo = picked.length ? picked : active.filter(pid => ['planned', 'failed'].includes(ep.tasks[pid]?.state || 'planned'));
+      if (!todo.length) return PS.toast('请先勾选至少 1 个待填表平台');
       const btn = e.currentTarget;
       btn.disabled = true;
       for (let i = 0; i < todo.length; i++) {

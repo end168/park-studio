@@ -10,7 +10,7 @@
 [![FastAPI](https://img.shields.io/badge/FastAPI-local-009688.svg)](https://fastapi.tiangolo.com)
 [![MCP Server](https://img.shields.io/badge/MCP-15%20Tools%20%2B%20SSE-6e40c9.svg)](#agent-first--mcp-live-canvas)
 [![macOS App](https://img.shields.io/badge/macOS-WKWebView%20DMG-111111.svg)](https://github.com/zinan92/park-studio/releases/latest)
-[![Tests](https://img.shields.io/badge/tests-63%20passed-22a06b.svg)](#testing)
+[![Tests](https://img.shields.io/badge/tests-68%20passed-22a06b.svg)](#testing)
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
 
 **An open-source, Agent-First local Creator OS across 6 workbenches: Goal & Reach KPIs → AI Daily with pinned 💰 Money & Growth Highlights + Smart Daily Incremental Benchmark Auto-Transcribe & Teardown → Single-Item SOP → Built-in Cut / Editroom MCP Timeline Bridge → 3-Ratio Covers & ZH→EN Localization → Capability-Routed Official CLI (`douyin-open-cli v1.0.11`) + Hardened 12-Platform Concurrent CDP Fallback → Operations Conversion Funnel & Douyin AI Avatar Console → Real Cross-Platform Reach Analytics. 100% on your disk.**
@@ -77,7 +77,7 @@ All screenshots are generated in an isolated temp workspace via [`scripts/captur
 | ![Dailies & Benchmarks](docs/screenshots/01-source.jpg) | ![Topic Pool & Script Editor](docs/screenshots/01-topics.jpg) |
 | **Topics, Money/Growth Highlights & Smart Benchmarks**: Read-only Obsidian AI dailies with pinned **💰 Money & Growth Highlights**, smart creator resolver (profile, share text, or single video → author), exact Douyin snowflake publish dates, and automatic daily incremental transcribe + AI teardown. | **Draft & Audit**: Clean separation between Drafts and Finalized-Ready-to-Shoot scripts with fullscreen teleprompter & 3-Way Audit. |
 | ![Dual-Mode Cut Workbench](docs/screenshots/02-cut.jpg) | ![12-Platform CDP Auto-Fill](docs/screenshots/03-publish.jpg) |
-| **Dual-Mode Cut**: Rough Cut (`mlx-whisper` + retake/pause removal + `-16 LUFS` + English `.srt`) or Motion Spec Table (`light/medium/heavy`) via an independent Cut Agent. | **Publish & Localize**: 6 motive titles, 3-ratio covers, per-platform `ZH/EN` + `video/image_text/text` strategy, English visual cards, and isolated Chrome draft auto-fill. |
+| **Dual-Mode Cut (Zero-Jianying Rough Cut)**: `mlx-whisper` offline transcription → retake/pause removal + full-transcript Hook picker (contiguous multi-line merge, skips opening 30s) + **AI subtitle typo proofread** → `-16 LUFS` burned ASS captions + optional `16:9` aspect pad + English `.srt`; or Motion Spec Table via independent Cut Agent. | **Studio Covers & Publish Pack**: 6 motive titles (auto-syncing localized titles & `final/上传/文案.txt`), **Studio Cover Workshop (macOS Vision face scoring + PiP webcam auto-crop + Codex `image_gen` 3:4/4:3 + 16:9 blurred widen, with 1s local fallback)**, inline per-platform copy editor / 1-click copy / default hashtag presets, inline video preview, and selective logged-in CDP batch fill. |
 | ![Operations Funnel & AI Avatar](docs/screenshots/08-ops.jpg) | ![System & Platform Health](docs/screenshots/06-settings.jpg) |
 | **Operations & AI Avatar**: Per-video conversion funnel (Keep vs. Revisit), comment lead radar & demand clusters, and Douyin official AI Avatar console (3 hosted scenes + v2 persona). | **System & MCP Setup**: 12 opt-in platforms, Douyin CLI QR login, 1-click MCP installer for Antigravity / Claude Code / Codex, Cookie export/import, and `ZH / EN` bilingual UI with tactile micro-interactions. |
 
@@ -162,6 +162,9 @@ Default local endpoint: `http://127.0.0.1:8792`
 | `POST` | `/api/workflow/produce` | Produce package — hands off to Editroom MCP (`editSpec`) when online for medium/heavy edits, or generates 3-ratio covers & copy directly |
 | `POST` | `/api/workflow/sync-editroom-export` | Sync Editroom GUI exported `.mp4` back into the active episode and finish covers & localization |
 | `POST` | `/api/workflow/prepare-publish` | Run Official Platform CLI preflight / concurrent Chrome CDP batch fill (resume checkpoints, streaming cover wait & DOM safety guards) |
+| `POST` | `/api/cut/{id}/proofread` · `/api/cut/{id}/render` | AI ASR typo-only subtitle proofread & rough-cut render (contiguous Hook merge + optional `16:9` pad) |
+| `POST/PATCH` | `/api/publish/{id}/generate-covers` · `/api/publish/{id}/platform-copy` | Studio (`Vision + Codex image_gen`) / 1s local 3-ratio covers, inline platform copy edit, default hashtag presets & auto `文案.txt` export |
+| `POST` | `/api/system/open-folder` | Reveal `final/上传/` package folder in macOS Finder / Linux file manager |
 | `GET` / `POST` | `/api/cli-adapters` · `/api/ops/overview` · `/api/ops/avatar` | Capability-routed official CLI (`douyin-open-cli v1.0.11`), conversion funnel, comment demand clusters & Douyin AI Avatar console |
 | `POST` | `/api/benchmarks/accounts/resolve` · `/api/benchmarks/auto-teardown` | Resolve author from profile/video URL, decode true Douyin publish timestamps & auto-transcribe/teardown new videos (7d delta) |
 | `GET` / `POST` | `/api/inbox` · `/api/proactive/scan` | Background watcher & daily benchmark sync / viral signal scanner with quiet hours |
@@ -175,7 +178,7 @@ Default local endpoint: `http://127.0.0.1:8792`
 
 ```bash
 PYTHONPATH=src python3 -m pytest -v
-# ==================== 63 passed ====================
+# ==================== 68 passed ====================
 ```
 
 ---
@@ -200,7 +203,7 @@ Connect via standard **MCP (stdio)** — zero extra dependencies required:
 
 ```yaml
 name: park-studio
-version: 0.6.0
+version: 0.6.1
 protocol: mcp-stdio-jsonrpc-2.0 + http-rest + sse
 api_base_url: http://127.0.0.1:8792
 live_events: GET /api/events

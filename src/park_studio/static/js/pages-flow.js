@@ -1863,6 +1863,7 @@
             <div class="seg">
               ${[0.5, 0.8, 1.2].map(v => `<button class="${pauseS === v ? 'on' : ''}" data-pause="${v}">${v}s</button>`).join('')}
             </div>
+            <button class="btn s" id="proofreadSubsBtn" title="只修正同音错别字与专有名词，绝不改写原话">${PS.icon('spark', 'sm')}AI 纠错字幕</button>
             <button class="btn s" id="translateSrtBtn">${PS.icon('spark', 'sm')}生成英文 .srt 字幕</button>
             <button class="btn s" id="aiPlanBtn">${PS.icon('spark', 'sm')}独立剪辑 Agent 挑 Hook</button>
             <button class="btn primary s" id="toRenderBtn">下一步：一键渲染成片 ›</button>
@@ -1946,6 +1947,10 @@
           <div class="row" style="flex-wrap:wrap;gap:8px">
             <b>${mode === 'rough' ? '一键粗剪渲染（ffmpeg 两遍 -16 LUFS 响度 + faststart 自动落盘）' : '高级动效渲染（导出 worktable.json + 一键后台触发独立剪辑 Agent）'}</b>
             <span class="grow"></span>
+            <div class="seg">
+              <button class="${(cp.aspect || 'keep') === 'keep' ? 'on' : ''}" data-aspect="keep" title="保留原片宽高比">原比例</button>
+              <button class="${cp.aspect === '16x9' ? 'on' : ''}" data-aspect="16x9" title="将 16:10 录屏无裁切居中适配为标准 1920×1080 (16:9)">16:9 适配</button>
+            </div>
             <div class="seg">
               <button class="${cp.burnSubs ? 'on' : ''}" data-sub="1">烧字幕</button>
               <button class="${!cp.burnSubs ? 'on' : ''}" data-sub="0">不烧字幕</button>
@@ -2143,7 +2148,7 @@
     main.querySelectorAll('[data-hk]').forEach(el => el.onclick = async e => {
       e.stopPropagation();
       const i = +el.dataset.hk;
-      cp.hookIdx = hookIdx.includes(i) ? hookIdx.filter(x => x !== i) : [...hookIdx, i].slice(0, 3).sort((a, b) => a - b);
+      cp.hookIdx = hookIdx.includes(i) ? hookIdx.filter(x => x !== i) : [...hookIdx, i].slice(0, 20).sort((a, b) => a - b);
       await syncCutPatch({ hook_idx: cp.hookIdx });
       PS.pages.cut();
     });
@@ -2189,6 +2194,16 @@
         btn.disabled = false; btn.innerHTML = old;
       }
     });
+    main.querySelector('#proofreadSubsBtn')?.addEventListener('click', async e => {
+      e.currentTarget.disabled = true;
+      try {
+        const res = await PS.api('POST', `/api/cut/${cutId}/proofread`, {});
+        watchJob(res.job);
+      } catch (err) {
+        PS.toast(err.message || 'AI 字幕校对启动失败', 'warn');
+        e.currentTarget.disabled = false;
+      }
+    });
     main.querySelector('#aiPlanBtn')?.addEventListener('click', async e => {
       e.currentTarget.disabled = true;
       try {
@@ -2214,6 +2229,11 @@
     });
 
     // Step 3: 渲染与落盘
+    main.querySelectorAll('[data-aspect]').forEach(b => b.onclick = () => {
+      cp.aspect = b.dataset.aspect;
+      PS.save();
+      PS.pages.cut();
+    });
     main.querySelectorAll('[data-sub]').forEach(b => b.onclick = async () => {
       cp.burnSubs = b.dataset.sub === '1';
       await syncCutPatch({ burn_subs: cp.burnSubs });
@@ -2223,7 +2243,7 @@
       e.currentTarget.disabled = true;
       try {
         const res = await PS.api('POST', `/api/cut/${cutId}/render`, {
-          mode, drop_idx: cp.dropIdx || [], hook_idx: cp.hookIdx || [], pause_s: cp.pauseS || 0.8, burn_subs: !!cp.burnSubs,
+          mode, drop_idx: cp.dropIdx || [], hook_idx: cp.hookIdx || [], pause_s: cp.pauseS || 0.8, burn_subs: !!cp.burnSubs, aspect: cp.aspect || 'keep',
         });
         watchJob(res.job);
       } catch (err) {

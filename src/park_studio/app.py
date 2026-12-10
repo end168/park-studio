@@ -75,6 +75,19 @@ class CutRenderReq(BaseModel):
     hook_idx: list[int] | None = None
     pause_s: float | None = None
     burn_subs: bool | None = None
+    aspect: str = "keep"
+
+
+class PlatformCopyPatchReq(BaseModel):
+    platform: str
+    title: str | None = None
+    description: str | None = None
+    tags: list[str] | None = None
+    save_default_tags: bool = False
+
+
+class OpenFolderReq(BaseModel):
+    path: str
 
 
 class SaidCreate(BaseModel):
@@ -1905,6 +1918,40 @@ def create_app(db_file: Path | None = None, *, start_proactive: bool | None = No
         job = cutter.JOBS.start("ai_plan", f"独立剪辑 Agent 排镜头表", run_job)
         return {"ok": True, "job": job}
 
+    @app.post("/api/cut/{cut_id}/proofread")
+    def api_cut_proofread(cut_id: int) -> dict[str, Any]:
+        row = conn.execute("SELECT * FROM cut_projects WHERE id=?", (cut_id,)).fetchone()
+        if not row:
+            raise HTTPException(404, "剪辑工程不存在")
+        plan_data = _load_cut_plan(cut_id)
+        if not plan_data or not plan_data.get("lines"):
+            raise HTTPException(400, "请先完成本机语音转写，再执行 AI 字幕错别字校对")
+        cfg = config.load_config()
+
+        def run_job(log_fn) -> dict[str, Any]:
+            log_fn("正在调用 AI 扫描逐字稿同音错别字与专有名词（只改错字，绝不改写原话）…")
+            res = cutter.proofread_transcript_typos(plan_data, title=row["title"], cfg=cfg)
+            plan_data["lines"] = res["lines"]
+            plan_data["sentences"] = res["sentences"]
+            ep_dir = config.projects_dir() / f"EP{row['episode']}"
+            ep_dir.mkdir(parents=True, exist_ok=True)
+            (ep_dir / "plan.json").write_text(json.dumps(plan_data, ensure_ascii=False), encoding="utf-8")
+            c2 = db.connect(db_file)
+            try:
+                c2.execute(
+                    "UPDATE cut_projects SET lines_json=?, updated_at=? WHERE id=?",
+                    (json.dumps(res["lines"], ensure_ascii=False), db.now_iso(), cut_id),
+                )
+                c2.commit()
+                db.log_event(c2, f"EP{row['episode']}", f"{res['backend']}/{res['model']}", "AI 字幕错别字校对", f"修正 {res['fixedCount']} 处错字")
+            finally:
+                c2.close()
+            log_fn(f"字幕校对完成 ✓ 共修正 {res['fixedCount']} 处同音错字/专有名词（{res['backend']}/{res['model']}）")
+            return {"fixedCount": res["fixedCount"], "backend": res["backend"], "model": res["model"]}
+
+        job = cutter.JOBS.start("proofread", "AI 字幕错别字校对", run_job)
+        return {"ok": True, "job": job}
+
     @app.post("/api/cut/{cut_id}/render")
     def api_cut_render(cut_id: int, req: CutRenderReq | None = None) -> dict[str, Any]:
         row = conn.execute("SELECT * FROM cut_projects WHERE id=?", (cut_id,)).fetchone()
@@ -1920,6 +1967,7 @@ def create_app(db_file: Path | None = None, *, start_proactive: bool | None = No
         hooks = req.hook_idx if (req and req.hook_idx is not None) else json.loads(row["hook_idx_json"] or "[]")
         pause_s = float(req.pause_s if (req and req.pause_s is not None) else (meta.get("pauseS") or 0.8))
         burn_subs = bool(req.burn_subs if (req and req.burn_subs is not None) else row["burn_subs"])
+        aspect = (req.aspect if req and req.aspect else None) or meta.get("aspect") or "keep"
 
         if mode == "rough":
             plan_data = _load_cut_plan(cut_id)
@@ -1930,7 +1978,7 @@ def create_app(db_file: Path | None = None, *, start_proactive: bool | None = No
                 ep_dir = config.projects_dir() / f"EP{row['episode']}"
                 ep_dir.mkdir(parents=True, exist_ok=True)
                 tmp_out = ep_dir / "rendered.mp4"
-                r_res = cutter.render_rough_cut(vp, plan_data, tmp_out, drop=drop, hooks=hooks, pause_s=pause_s, burn_subs=burn_subs, log=log_fn)
+                r_res = cutter.render_rough_cut(vp, plan_data, tmp_out, drop=drop, hooks=hooks, pause_s=pause_s, burn_subs=burn_subs, aspect=aspect, log=log_fn)
                 tr_txt = "\n".join(str(x.get("text") or "") for x in (plan_data.get("lines") or []) if x.get("i") not in set(drop))
                 c2 = db.connect(db_file)
                 try:
@@ -2836,6 +2884,39 @@ def create_app(db_file: Path | None = None, *, start_proactive: bool | None = No
         except (RuntimeError, ai.AIError) as exc:
             raise HTTPException(502, str(exc)) from exc
         return {**res, "episodes": publisher.list_episodes(conn), "daemonLogs": _recent_logs()}
+
+    @app.patch("/api/publish/{episode_id}/platform-copy")
+    def api_publish_platform_copy(episode_id: int, req: PlatformCopyPatchReq) -> dict[str, Any]:
+        cfg = config.load_config()
+        try:
+            res = publisher.update_platform_copy(
+                conn,
+                episode_id,
+                req.platform,
+                title=req.title,
+                description=req.description,
+                tags=req.tags,
+                save_default_tags=req.save_default_tags,
+                cfg=cfg,
+            )
+        except ValueError as exc:
+            raise HTTPException(400, str(exc)) from exc
+        return {**res, "episodes": publisher.list_episodes(conn), "daemonLogs": _recent_logs()}
+
+    @app.post("/api/system/open-folder")
+    def api_system_open_folder(req: OpenFolderReq) -> dict[str, Any]:
+        import platform as _plat
+        import subprocess as _sp
+
+        p = Path(req.path).expanduser()
+        target = p if p.is_dir() else (p.parent if p.parent.is_dir() else None)
+        if not target:
+            raise HTTPException(404, f"找不到目录：{req.path}")
+        if _plat.system() == "Darwin":
+            _sp.Popen(["open", str(target)])
+        elif _plat.system() == "Linux":
+            _sp.Popen(["xdg-open", str(target)])
+        return {"ok": True, "opened": str(target)}
 
     @app.post("/api/publish/{episode_id}/fill")
     async def api_publish_fill(episode_id: int, req: PublishPlatformReq) -> dict[str, Any]:

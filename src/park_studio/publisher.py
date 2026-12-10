@@ -365,6 +365,64 @@ def get_episode(conn: sqlite3.Connection, episode_id: int) -> dict[str, Any] | N
     return next((e for e in list_episodes(conn) if e["id"] == episode_id), None)
 
 
+def _resolve_upload_dir_for_copy(pjson: dict[str, Any], vp: str) -> Path | None:
+    """定位用于自动落盘 文案.txt 的 final/上传/ 目录（存在即写入，不强行新建空目录）。"""
+    for cand in (vp, str(pjson.get("video_path") or ""), str(pjson.get("cover_v_path") or ""), str(pjson.get("cover_h_path") or "")):
+        if cand:
+            p = Path(cand).expanduser()
+            if p.parent.is_dir() and p.parent.name == "上传":
+                return p.parent
+    folder = str(pjson.get("folder") or "").strip()
+    if folder:
+        up = Path(folder).expanduser() / "final" / "上传"
+        if up.is_dir():
+            return up
+    return None
+
+
+def export_copy_txt(pjson: dict[str, Any], vp: str = "") -> str:
+    """将当前主标题与各平台适配标题/正文/话题自动落盘到 final/上传/文案.txt，方便本地留存与手动复制。"""
+    up_dir = _resolve_upload_dir_for_copy(pjson, vp)
+    if not up_dir:
+        return str(pjson.get("copy_txt_path") or "")
+    plats = pjson.get("platforms") if isinstance(pjson.get("platforms"), dict) else {}
+    blocks: list[str] = []
+    main_title = str(pjson.get("title") or "").strip()
+    main_desc = str(pjson.get("description") or "").strip()
+    main_tags = pjson.get("tags") or []
+    if main_title or main_desc:
+        tag_str = " ".join(f"#{str(t).lstrip('#').strip()}" for t in main_tags if str(t).strip())
+        blocks.append(f"=== 主标题与通用文案 ===\n标题：{main_title}\n\n{main_desc}\n{tag_str}".strip())
+    for pid in platforms.PLAT_ORDER:
+        item = plats.get(pid)
+        if not isinstance(item, dict):
+            continue
+        spec = platforms.PLATFORM_SPECS.get(pid, {})
+        name = spec.get("name", pid)
+        t = str(item.get("title") or "").strip()
+        d = str(item.get("description") or "").strip()
+        tags = item.get("tags") or []
+        t_line = " ".join(f"#{str(x).lstrip('#').strip()}" for x in tags if str(x).strip())
+        if not (t or d or t_line):
+            continue
+        sec = [f"=== {name} ({pid}) ==="]
+        if t:
+            sec.append(f"标题：{t}")
+        if d:
+            sec.append(f"\n正文：\n{d}")
+        if t_line:
+            sec.append(f"\n话题：\n{t_line}")
+        blocks.append("\n".join(sec))
+    if not blocks:
+        return str(pjson.get("copy_txt_path") or "")
+    out = up_dir / "文案.txt"
+    try:
+        out.write_text("\n\n".join(blocks) + "\n", encoding="utf-8")
+        return str(out)
+    except OSError:
+        return str(pjson.get("copy_txt_path") or "")
+
+
 def pack_episode(
     conn: sqlite3.Connection,
     episode_id: int,
@@ -375,7 +433,7 @@ def pack_episode(
     schedule: str | None = None,
     publish_json: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
-    """保存并落盘 ~/.park-studio/projects/EP{n}/publish.json，返回最新工程与 preflight 校验。"""
+    """保存并落盘 ~/.park-studio/projects/EP{n}/publish.json 及 final/上传/文案.txt，返回最新工程与 preflight 校验。"""
     ep = get_episode(conn, episode_id)
     if not ep:
         raise ValueError("找不到该发布期次")
@@ -395,6 +453,9 @@ def pack_episode(
         "cover_v_path": cv,
         "cover_h_path": ch,
     }
+    copy_txt = export_copy_txt(pjson, vp)
+    if copy_txt:
+        pjson["copy_txt_path"] = copy_txt
     ts = db.now_iso()
     conn.execute(
         """UPDATE publish_episodes
@@ -411,7 +472,7 @@ def pack_episode(
     db.log_event(conn, f"EP{ep['episode']}", "打包", "导出 publish.json", str(out_file))
     updated = get_episode(conn, episode_id)
     assert updated is not None
-    return {"ok": True, "path": str(out_file), "episode": updated}
+    return {"ok": True, "path": str(out_file), "copyTxtPath": copy_txt, "episode": updated}
 
 
 def import_from_project_dir(conn: sqlite3.Connection, folder: str, *, cfg: dict[str, Any] | None = None) -> dict[str, Any]:
@@ -606,6 +667,7 @@ def localize_episode_copy(
         raise ai.AIError("AI 返回的跨平台适配结果无法解析为 JSON，请重试")
 
     plat_map = dict(pj.get("platforms") or {})
+    default_tags_cfg = cfg.get("defaultPlatformTags") if isinstance(cfg.get("defaultPlatformTags"), dict) else {}
     localized_count = 0
     card_seed: tuple[str, list[str]] | None = None
     for pid in plats:
@@ -618,6 +680,12 @@ def localize_episode_copy(
         if isinstance(raw_tags, str):
             raw_tags = [x.strip() for x in raw_tags.replace("，", ",").split(",") if x.strip()]
         tags = [str(t).lstrip("#").strip() for t in raw_tags if str(t).strip()][:8]
+        # 若用户为该平台配置了默认固定话题（如抖音精选/视频号常用标签），优先采用预设标签
+        preset_tags = default_tags_cfg.get(pid)
+        if isinstance(preset_tags, list) and preset_tags:
+            clean_preset = [str(t).lstrip("#").strip() for t in preset_tags if str(t).strip()]
+            if clean_preset:
+                tags = clean_preset[:8]
         strat = target_strats[pid]
         if title or desc:
             eff_lang = str(item.get("lang") or strat["lang"]).lower()
@@ -767,6 +835,16 @@ def generate_title_candidates(
     }
 
 
+PLAT_TITLE_LIMITS = {
+    "douyin": 30,
+    "xhs": 20,
+    "bilibili": 80,
+    "channels": 30,
+    "youtube": 100,
+    "wechat": 64,
+}
+
+
 def pick_title_candidate(
     conn: sqlite3.Connection,
     episode_id: int,
@@ -775,7 +853,7 @@ def pick_title_candidate(
     title: str = "",
     cover_text: str = "",
 ) -> dict[str, Any]:
-    """选定某条备选标题（同步更新发布期次主标题、简称与封面大字）。"""
+    """选定某条备选标题（同步更新发布期次主标题、简称、封面大字，以及已存在的中文平台标题并落盘 文案.txt）。"""
     ep = get_episode(conn, episode_id)
     if not ep:
         raise ValueError("找不到该发布期次")
@@ -793,6 +871,20 @@ def pick_title_candidate(
 
     pj["title"] = picked_title
     pj["cover_headline"] = picked_cover or picked_title[:14]
+    # 同步已适配的中文平台标题，避免选完新标题后填表仍沿用旧标题
+    plat_map = dict(pj.get("platforms") or {})
+    synced_plats: list[str] = []
+    for pid, item in list(plat_map.items()):
+        if not isinstance(item, dict):
+            continue
+        lang = str(item.get("lang") or "").lower()
+        if pid in PLAT_TITLE_LIMITS and lang != "en":
+            lim = PLAT_TITLE_LIMITS[pid]
+            plat_map[pid] = {**item, "title": picked_title[:lim]}
+            synced_plats.append(pid)
+    if plat_map:
+        pj["platforms"] = plat_map
+
     conn.execute(
         "UPDATE publish_episodes SET title=?, nick=?, updated_at=? WHERE id=?",
         (picked_title, picked_title[:24], db.now_iso(), episode_id),
@@ -800,7 +892,62 @@ def pick_title_candidate(
     conn.commit()
     packed = pack_episode(conn, episode_id, publish_json=pj)
     db.log_event(conn, f"EP{ep['episode']}", "选标题", "采用备选标题", picked_title[:36])
-    return {"ok": True, "title": picked_title, "coverHeadline": pj["cover_headline"], "episode": packed["episode"]}
+    return {
+        "ok": True,
+        "title": picked_title,
+        "coverHeadline": pj["cover_headline"],
+        "syncedPlatforms": synced_plats,
+        "copyTxtPath": packed.get("copyTxtPath", ""),
+        "episode": packed["episode"],
+    }
+
+
+def update_platform_copy(
+    conn: sqlite3.Connection,
+    episode_id: int,
+    platform: str,
+    *,
+    title: str | None = None,
+    description: str | None = None,
+    tags: list[str] | None = None,
+    save_default_tags: bool = False,
+    cfg: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """在打包页直接编辑单个平台的标题、正文与话题，保存回 SQLite + publish.json + final/上传/文案.txt。"""
+    if platform not in platforms.PLATFORM_SPECS:
+        raise ValueError(f"未知平台：{platform}")
+    ep = get_episode(conn, episode_id)
+    if not ep:
+        raise ValueError("找不到该发布期次")
+    cfg = cfg or config.load_config()
+    pj = dict(ep.get("publishJson") or {})
+    plat_map = dict(pj.get("platforms") or {})
+    cur = dict(plat_map.get(platform) or {})
+    strat = platform_strategy_for(platform, cfg)
+    cur.setdefault("lang", strat["lang"])
+    cur.setdefault("format", strat["format"])
+    if title is not None:
+        cur["title"] = title.strip()
+    if description is not None:
+        cur["description"] = description.strip()
+    if tags is not None:
+        clean_tags = [str(t).lstrip("#").strip() for t in tags if str(t).strip()][:12]
+        cur["tags"] = clean_tags
+        if save_default_tags:
+            def_map = dict(cfg.get("defaultPlatformTags") or {})
+            def_map[platform] = clean_tags
+            config.save_config({"defaultPlatformTags": def_map})
+    plat_map[platform] = cur
+    pj["platforms"] = plat_map
+    packed = pack_episode(conn, episode_id, publish_json=pj)
+    db.log_event(conn, f"EP{ep['episode']}", "文案编辑", f"更新 {platforms.PLATFORM_SPECS[platform]['name']} 文案", (cur.get("title") or "")[:30])
+    return {
+        "ok": True,
+        "platform": platform,
+        "copy": cur,
+        "copyTxtPath": packed.get("copyTxtPath", ""),
+        "episode": packed["episode"],
+    }
 
 
 _DEEP_QUERY_FN = """

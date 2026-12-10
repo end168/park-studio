@@ -92,6 +92,9 @@ DEFAULT_CONFIG: dict[str, Any] = {
     "communityKey": "",
     "sharedBenchmarkOptIn": False,
     "telemetryOptIn": False,
+    "coverStyleDir": "",            # 自定义封面风格参考目录（留空则自动检查 ~/.park-studio/cover-styles/）
+    "codexCoverModel": "",          # 棚拍封面 image_gen 使用的 Codex 模型（留空则走本机 Codex 默认）
+    "defaultPlatformTags": {},      # 各平台默认固定话题预设（如 {"douyin": ["抖音精选app", ...]}）
     "learnLinks": True,
     "modules": {
         "source": True,

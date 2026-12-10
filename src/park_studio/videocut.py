@@ -24,7 +24,7 @@ PAUSE_MIN_REPORT = 0.4   # 比这短的停顿不记（页面最短的选项是 0
 HEAD_PAD = 0.10          # 切口比第一个字早多少
 TAIL_PAD = 0.15          # 切口比最后一个字晚多少；两头相加 = 缩短后的停顿 0.25 秒，不是 0
 FADE_S = 0.03            # 每个切口声音淡出淡入各 30 毫秒，免得咔一声
-MAX_HOOKS = 3
+MAX_HOOKS = 20
 MAX_HOOK_TOTAL_S = 25.0
 LOUDNESS = {"I": -16.0, "LRA": 7.0, "TP": -1.5}  # park-voice-v1
 
@@ -278,9 +278,17 @@ def build_parts(sentences: list[dict], drop: list[int], hooks: list[int], *, pau
     by_id = {s["id"]: s for s in sentences}
     drop_fillers = any(s["words"] for s in sentences) if has_words is None else has_words
     parts: list[Part] = []
+    hook_groups: list[list[int]] = []
     for h in hooks:
-        ps = _pieces(by_id[h], where[h][0], pause_s, after_first="start", drop_fillers=drop_fillers)
-        parts.append(_build_part("hook", ps, toks, total, pause_s))
+        if hook_groups and h == hook_groups[-1][-1] + 1:
+            hook_groups[-1].append(h)
+        else:
+            hook_groups.append([h])
+    for grp in hook_groups:
+        grp_pieces: list[Piece] = []
+        for idx, h in enumerate(grp):
+            grp_pieces += _pieces(by_id[h], where[h][0], pause_s, after_first="start" if idx == 0 else "sentence", drop_fillers=drop_fillers)
+        parts.append(_build_part("hook", grp_pieces, toks, total, pause_s))
     body: list[Piece] = []
     last_kept = None
     for s in sentences:
@@ -477,7 +485,8 @@ def cues_for_part(part: Part, by_id: dict[int, dict], w: int, h: int) -> list[di
                 else:
                     merged.append(g)
             if len(merged) > 1 and sum(len(t[0]) for t in merged[-1]) < 3:
-                merged[-2] += merged.pop()
+                tail = merged.pop()
+                merged[-1].extend(tail)
             for g in merged:
                 for sub in _fit(g, max_units):
                     text = _clean("".join(t[0] for t in sub))
@@ -527,8 +536,8 @@ def _esc_path(path: str) -> str:
     return path.replace("\\", "\\\\").replace(":", "\\:").replace("'", "\\'").replace(",", "\\,").replace("[", "\\[").replace("]", "\\]")
 
 
-def graph(spans: list[Span], *, w: int, h: int, fps: int, ass_path: str | None, loudnorm: str | None, video: bool = True) -> str:
-    """一部分的滤镜图：每段 trim 出来、两头淡入淡出、接起来；视频再缩放、烧字幕；声音最后统一响度。
+def graph(spans: list[Span], *, w: int, h: int, fps: int, ass_path: str | None, loudnorm: str | None, video: bool = True, pad_16x9: bool = False) -> str:
+    """一部分的滤镜图：每段 trim 出来、两头淡入淡出、接起来；视频再缩放（可选 16:9 适配）、烧字幕；声音最后统一响度。
     输出标签：[v]（video=True 时）和 [a]。同一个源文件按时间顺序用，所以 ffmpeg 不用把没轮到的画面缓存起来。"""
     n = len(spans)
     lines: list[str] = []
@@ -543,7 +552,13 @@ def graph(spans: list[Span], *, w: int, h: int, fps: int, ass_path: str | None, 
         ins.append(f"[a{k}]")
     if video:
         lines.append("".join(ins) + f"concat=n={n}:v=1:a=1[cv][ca]")
-        vf = f"[cv]fps={fps},scale={w}:{h}:flags=bicubic,setsar=1,format=yuv420p"
+        if pad_16x9:
+            vf = (
+                f"[cv]fps={fps},scale={w}:{h}:force_original_aspect_ratio=decrease:flags=bicubic,"
+                f"pad={w}:{h}:(ow-iw)/2:(oh-ih)/2:color=#0D0E10,setsar=1,format=yuv420p"
+            )
+        else:
+            vf = f"[cv]fps={fps},scale={w}:{h}:flags=bicubic,setsar=1,format=yuv420p"
         if ass_path:
             vf += f",ass=filename={_esc_path(ass_path)}"
         lines.append(vf + "[v]")
