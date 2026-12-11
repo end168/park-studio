@@ -183,3 +183,30 @@ def test_pick_title_syncs_platforms_and_writes_copy_txt(tmp_path, monkeypatch):
     assert "#抖音精选app #宝藏经验分享计划" in copy_txt.read_text(encoding="utf-8")
     assert config.load_config()["defaultPlatformTags"]["douyin"] == ["抖音精选app", "宝藏经验分享计划"]
     conn.close()
+
+
+def test_bundled_2656_materials_work_out_of_the_box_with_empty_config():
+    from park_studio import materials
+
+    empty_cfg = {"catalogDir": "", "catalogStaticDir": "", "makePreviewsDir": ""}
+    img = materials.get_materials(kind="image", limit=5, cfg=empty_cfg)
+    assert img["hasLocalCatalog"] is True
+    assert img["counts"]["image"] == 352
+    assert img["counts"]["motion"] == 258
+    assert img["counts"]["video"] == 124
+    assert img["counts"]["cases"] == 1922
+    assert img["counts"]["all"] == 2656
+    assert any(it["preview"].startswith("/api/materials/asset?folder=styles&file=") for it in img["items"])
+
+    # Verify bundled static asset resolution works across all 4 preview folders
+    mot = materials.get_materials(kind="motion", limit=200, cfg=empty_cfg)
+    vid = materials.get_materials(kind="video", limit=50, cfg=empty_cfg)
+    assert any(it["preview"].startswith("/api/materials/asset?folder=motion-styles&file=") for it in mot["items"])
+    assert any(it["video"].startswith("/api/materials/asset?folder=motion&file=") for it in mot["items"])
+    assert any(it["preview"].startswith("/api/materials/asset?folder=make-previews&file=") for it in vid["items"])
+
+    # Check actual file resolution on disk via resolve_asset
+    first_style_file = next(it["preview"].split("file=")[1] for it in img["items"] if "file=" in it["preview"])
+    assert materials.resolve_asset("styles", first_style_file, cfg=empty_cfg) is not None
+    first_make_file = next(it["preview"].split("file=")[1] for it in vid["items"] if "file=" in it["preview"])
+    assert materials.resolve_asset("make-previews", first_make_file, cfg=empty_cfg) is not None

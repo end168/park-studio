@@ -10,7 +10,7 @@
 [![FastAPI](https://img.shields.io/badge/FastAPI-local-009688.svg)](https://fastapi.tiangolo.com)
 [![MCP Server](https://img.shields.io/badge/MCP-15%20Tools%20%2B%20SSE-6e40c9.svg)](#agent-first--mcp-live-canvas)
 [![macOS App](https://img.shields.io/badge/macOS-WKWebView%20DMG-111111.svg)](https://github.com/zinan92/park-studio/releases/latest)
-[![Tests](https://img.shields.io/badge/tests-68%20passed-22a06b.svg)](#testing)
+[![Tests](https://img.shields.io/badge/tests-69%20passed-22a06b.svg)](#testing)
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
 
 **An open-source, Agent-First local Creator OS across 6 workbenches: Goal & Reach KPIs → AI Daily with pinned 💰 Money & Growth Highlights + Smart Daily Incremental Benchmark Auto-Transcribe & Teardown → Single-Item SOP → Built-in Cut / Editroom MCP Timeline Bridge → 3-Ratio Covers & ZH→EN Localization → Capability-Routed Official CLI (`douyin-open-cli v1.0.11`) + Hardened 12-Platform Concurrent CDP Fallback → Operations Conversion Funnel & Douyin AI Avatar Console → Real Cross-Platform Reach Analytics. 100% on your disk.**
@@ -178,7 +178,7 @@ Default local endpoint: `http://127.0.0.1:8792`
 
 ```bash
 PYTHONPATH=src python3 -m pytest -v
-# ==================== 68 passed ====================
+# ==================== 69 passed ====================
 ```
 
 ---

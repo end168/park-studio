@@ -10,7 +10,7 @@
 [![FastAPI](https://img.shields.io/badge/FastAPI-local-009688.svg)](https://fastapi.tiangolo.com)
 [![MCP Server](https://img.shields.io/badge/MCP-15%20Tools%20%2B%20SSE-6e40c9.svg)](#agent-first--mcp-实时联动)
 [![macOS App](https://img.shields.io/badge/macOS-WKWebView%20DMG-111111.svg)](https://github.com/zinan92/park-studio/releases/latest)
-[![Tests](https://img.shields.io/badge/tests-68%20passed-22a06b.svg)](#验证与测试)
+[![Tests](https://img.shields.io/badge/tests-69%20passed-22a06b.svg)](#验证与测试)
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
 
 **开源本地、Agent-First 的多平台内容中控：把「目标 KPI → AI 日报（置顶 💰 搞钱与增长亮点）与每日增量自动转写/拆解对标库 → 单条 Item 生命周期 → 内置剪辑 / Editroom 多轨精剪桥接 → 3 比例封面与中英本地化 → 抖音官方 CLI (`v1.0.11`) 能力路由 + 12 平台并发 CDP 自动回退 → 运营转化漏斗与抖音 AI 分身控制台 → 全网真实触达复盘」收拢进本地 SQLite + 标准 MCP Server，数据 100% 留在你的硬盘。**
@@ -268,23 +268,23 @@ park-studio/
 │   ├── publisher.py      # 官方 CLI + 12 平台并发 CDP 发布引擎（断点续传、流式等封面、安全守卫）
 │   ├── metrics.py        # 官方 CLI + CDP 混合合并的作品触达、留存采集与每周 KPI 计算
 │   ├── benchmarks.py     # 智能对标解析、雪花 ID 真实发布日还原、每日增量自动转写与 7 角度拆解
-│   ├── materials.py      # 2,656 款紧凑视觉素材库（含视频样片悬停预览）
+│   ├── materials.py      # 开箱内置 2,656 款全量视觉素材库 + bundled_catalog/ 预览图与视频样片（支持自定义目录覆盖）
 │   ├── vault.py          # Obsidian 只读扫描、AI 日报 💰 搞钱与增长亮点提取与知识库检索
 │   └── static/           # 原生零构建前端（玻璃态下拉、实时活动进度胶囊、Web Audio 交互音效 + SSE）
 ├── desktop/macos/        # 原生 Swift WKWebView 桌面壳源码
 ├── scripts/              # 安装脚本、DMG 打包脚本、官网同步部署与 README 截图复现脚本
-└── tests/                # 68 项端到端自动化测试
+└── tests/                # 69 项端到端自动化测试
 ```
 
 ---
 
 ## 验证与测试
 
-仓库自带 **[68 项端到端测试](tests/)**（覆盖 15 个 MCP 工具协议、SOP 状态机与 SSE 广播、Editroom 交棒、并发发布与防误触守卫、AI 日报搞钱增长亮点提取、抖音雪花 ID 真实发布日还原与每日增量自动拆解、`douyin-open-cli v1.0.11` 能力路由与运营转化漏斗、零剪映连续 Hook 合并与字幕校对、`文案.txt` 自动落盘与选标题同步、以及真实 `ffmpeg` 合成渲染）：
+仓库自带 **[69 项端到端测试](tests/)**（覆盖 15 个 MCP 工具协议、SOP 状态机与 SSE 广播、Editroom 交棒、并发发布与防误触守卫、AI 日报搞钱增长亮点提取、抖音雪花 ID 真实发布日还原与每日增量自动拆解、`douyin-open-cli v1.0.11` 能力路由与运营转化漏斗、零剪映连续 Hook 合并与字幕校对、`文案.txt` 自动落盘与选标题同步、开箱内置 2,656 款视觉素材库加载、以及真实 `ffmpeg` 合成渲染）：
 
 ```bash
 PYTHONPATH=src python3 -m pytest -v
-# ==================== 68 passed ====================
+# ==================== 69 passed ====================
 ```
 
 ---

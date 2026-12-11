@@ -1,7 +1,7 @@
-"""视觉素材库引擎：三大类（图片 / 视频动效 / 做视频）。
+"""视觉素材库引擎：四大类（图片 / 视频动效 / 做视频 / 视频案例）。
 
-支持从本地配置 catalogDir + catalogStaticDir 读取全量素材目录（图片风格 352 款 / 动效风格 101 款 / 做视频模板 124 款 + 真实预览图与 MP4），
-若尚未配置外部目录则内置一套轻量 MIT 开源精选样板，保证开箱即用、仓库轻量无臃肿。
+默认开箱即用加载内置全量 2,656 款视觉素材与预览图/样片（图片风格 352 款 / 动效风格+场景卡 258 款 / 做视频模板 124 款 / 视频案例 1,922 款），
+同时支持通过本地配置 `catalogDir` / `catalogStaticDir` / `makePreviewsDir` 挂载自定义扩展素材目录。
 """
 from __future__ import annotations
 
@@ -31,6 +31,10 @@ STARTER_MAKE = [
 ]
 
 
+BUNDLED_CATALOG_DIR = Path(__file__).parent / "bundled_catalog" / "catalog"
+BUNDLED_STATIC_DIR = Path(__file__).parent / "bundled_catalog" / "static"
+
+
 def _catalog_dirs(cfg: dict[str, Any]) -> tuple[Path | None, Path | None]:
     cdir_raw = str(cfg.get("catalogDir") or "").strip()
     sdir_raw = str(cfg.get("catalogStaticDir") or "").strip()
@@ -40,6 +44,10 @@ def _catalog_dirs(cfg: dict[str, Any]) -> tuple[Path | None, Path | None]:
         cdir = None
     if sdir and not sdir.is_dir():
         sdir = None
+    if cdir is None and BUNDLED_CATALOG_DIR.is_dir():
+        cdir = BUNDLED_CATALOG_DIR
+    if sdir is None and BUNDLED_STATIC_DIR.is_dir():
+        sdir = BUNDLED_STATIC_DIR
     return cdir, sdir
 
 
